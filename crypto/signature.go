@@ -204,12 +204,57 @@ func WIFToPublicKey(wif string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid WIF key: %w", err)
 	}
+	return PublicKeyFromBytes(privKeyBytes)
+}
+
+// PublicKeyFromBytes derives the Hive-formatted public key ("STM...") from a raw 32-byte private key.
+func PublicKeyFromBytes(privKeyBytes []byte) (string, error) {
+	if len(privKeyBytes) != 32 {
+		return "", fmt.Errorf("invalid private key length: expected 32, got %d", len(privKeyBytes))
+	}
+	var scalar secp256k1.ModNScalar
+	if overflow := scalar.SetByteSlice(privKeyBytes); overflow || scalar.IsZero() {
+		return "", errors.New("invalid private key scalar")
+	}
+	scalar.Zero()
 
 	privKeySEC := secp256k1.PrivKeyFromBytes(privKeyBytes)
 	pubBytes := privKeySEC.PubKey().SerializeCompressed()
 	checksum := ripemd160Checksum(pubBytes)
 	payload := append(pubBytes, checksum...)
 	return "STM" + Base58Encode(payload), nil
+}
+
+// DecodePublicKey decodes a Hive public key string ("STM..." or "TST...", or unprefixed Base58)
+// into its 33-byte compressed secp256k1 public key after verifying its 4-byte RIPEMD-160 checksum.
+func DecodePublicKey(pubKey string) ([]byte, error) {
+	trimmed := strings.TrimSpace(pubKey)
+	if len(trimmed) >= 3 && (trimmed[:3] == "STM" || trimmed[:3] == "TST") {
+		trimmed = trimmed[3:]
+	}
+	if trimmed == "" {
+		return nil, errors.New("empty public key")
+	}
+
+	decoded := Base58Decode(trimmed)
+	if len(decoded) != 37 {
+		return nil, fmt.Errorf("invalid public key payload length: expected 37, got %d", len(decoded))
+	}
+
+	keyBytes := decoded[:33]
+	gotChecksum := decoded[33:37]
+	wantChecksum := ripemd160Checksum(keyBytes)
+	if !bytes.Equal(gotChecksum, wantChecksum) {
+		return nil, errors.New("public key checksum mismatch")
+	}
+
+	if _, err := secp256k1.ParsePubKey(keyBytes); err != nil {
+		return nil, fmt.Errorf("invalid secp256k1 public key: %w", err)
+	}
+
+	out := make([]byte, 33)
+	copy(out, keyBytes)
+	return out, nil
 }
 
 // DecodeWIF decodes a private key in WIF format and returns the raw 32-byte private key.
