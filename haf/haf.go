@@ -1,6 +1,7 @@
 package haf
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,17 +21,23 @@ var defaultAPIs = []string{
 const (
 	defaultTimeout = 30 * time.Second
 	userAgent      = "anther/1.0.0"
+
+	// DefaultMaxResponseBytes caps a single HAF response body (32 MiB).
+	DefaultMaxResponseBytes int64 = 32 * 1024 * 1024
+	maxErrorResponseBytes   int64 = 64 * 1024
 )
 
 // Client is an HTTP client for interacting with Hive Account Framework (HAF) endpoints.
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
+	baseURL          string
+	httpClient       *http.Client
+	MaxResponseBytes int64
 }
 
 // NewClient constructs a new HAF client using the provided base API URL and timeout.
 // When api is empty the first default HAF endpoint is used. A non-positive timeout
 // results in the library default timeout of 30 seconds being applied.
+// Redirects are never followed and response bodies are capped at DefaultMaxResponseBytes.
 func NewClient(api string, timeout time.Duration) (*Client, error) {
 	trimmed := strings.TrimSpace(api)
 	if trimmed == "" {
@@ -46,9 +53,22 @@ func NewClient(api string, timeout time.Duration) (*Client, error) {
 	}
 
 	return &Client{
-		baseURL:    strings.TrimRight(trimmed, "/"),
-		httpClient: &http.Client{Timeout: timeout},
+		baseURL: strings.TrimRight(trimmed, "/"),
+		httpClient: &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		MaxResponseBytes: DefaultMaxResponseBytes,
 	}, nil
+}
+
+func (c *Client) maxResponseBytes() int64 {
+	if c.MaxResponseBytes > 0 {
+		return c.MaxResponseBytes
+	}
+	return DefaultMaxResponseBytes
 }
 
 var (
@@ -164,12 +184,24 @@ func (c *Client) request(endpoint string) (any, error) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
 		return nil, fmt.Errorf("haf request failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	decoder := json.NewDecoder(resp.Body)
+	maxBytes := c.maxResponseBytes()
+	if resp.ContentLength > maxBytes {
+		return nil, fmt.Errorf("haf response body exceeded %d byte cap", maxBytes)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("haf response body exceeded %d byte cap", maxBytes)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 
 	var payload any

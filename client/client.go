@@ -16,25 +16,54 @@ import (
 	"github.com/srbde/hive-anther/types"
 )
 
+// DefaultMaxResponseBytes caps a single JSON-RPC response body (32 MiB, enough for a 200-block batch).
+const DefaultMaxResponseBytes int64 = 32 * 1024 * 1024
+
 // Client is a JSON-RPC client for interacting with Hive nodes.
 type Client struct {
 	Nodes            []string
 	Timeout          int
 	CurrentNodeIndex int
+	MaxResponseBytes int64
 	mutex            sync.Mutex
 	httpClient       *http.Client
 }
 
-// NewClient creates a new Client.
+// NewClient creates a new Client with redirects disabled and a 32 MiB response body cap.
 func NewClient(nodes []string, timeout int) *Client {
 	return &Client{
 		Nodes:            nodes,
 		Timeout:          timeout,
 		CurrentNodeIndex: -1,
+		MaxResponseBytes: DefaultMaxResponseBytes,
 		httpClient: &http.Client{
 			Timeout: time.Duration(timeout) * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
+}
+
+func (c *Client) maxResponseBytes() int64 {
+	if c.MaxResponseBytes > 0 {
+		return c.MaxResponseBytes
+	}
+	return DefaultMaxResponseBytes
+}
+
+func readBodyCapped(r io.Reader, contentLength, maxBytes int64) ([]byte, error) {
+	if contentLength > maxBytes {
+		return nil, fmt.Errorf("response body exceeded %d byte cap", maxBytes)
+	}
+	body, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("response body exceeded %d byte cap", maxBytes)
+	}
+	return body, nil
 }
 
 // GetNextNode gets the next available node from the list (legacy round-robin helper).
@@ -141,7 +170,7 @@ func (c *Client) Call(api string, method string, params any) (any, error) {
 					return fmt.Errorf("HTTP status %d", resp.StatusCode)
 				}
 
-				body, err := io.ReadAll(resp.Body)
+				body, err := readBodyCapped(resp.Body, resp.ContentLength, c.maxResponseBytes())
 				if err != nil {
 					return err
 				}

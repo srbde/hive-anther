@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -504,5 +505,56 @@ func TestClientFailoverHttpStatusAndJsonRpcCode(t *testing.T) {
 
 	if callCount2 != 2 {
 		t.Fatalf("expected 2 calls to server2, got %d", callCount2)
+	}
+}
+
+func TestCallDoesNotFollowRedirects(t *testing.T) {
+	var targetHits int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&targetHits, 1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"result":  "redirected",
+		})
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	c := NewClient([]string{redirector.URL}, 2)
+	if _, err := c.Call("condenser_api", "get_config", nil); err == nil {
+		t.Fatalf("expected error on redirect response")
+	}
+	if atomic.LoadInt64(&targetHits) != 0 {
+		t.Fatalf("redirect target was contacted %d time(s)", targetHits)
+	}
+}
+
+func TestCallRejectsOversizedResponse(t *testing.T) {
+	big := make([]byte, 4096)
+	for i := range big {
+		big[i] = 'x'
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"result":  string(big),
+		})
+	}))
+	defer server.Close()
+
+	c := NewClient([]string{server.URL}, 2)
+	c.MaxResponseBytes = 512
+	_, err := c.Call("condenser_api", "get_config", nil)
+	if err == nil {
+		t.Fatalf("expected error for oversized response")
+	}
+	if !strings.Contains(err.Error(), "cap") {
+		t.Fatalf("expected cap error, got: %v", err)
 	}
 }
