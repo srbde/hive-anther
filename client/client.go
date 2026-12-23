@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,14 +21,106 @@ import (
 // DefaultMaxResponseBytes caps a single JSON-RPC response body (32 MiB, enough for a 200-block batch).
 const DefaultMaxResponseBytes int64 = 32 * 1024 * 1024
 
+// ClientOptions configures a Client created with NewClientWithOptions.
+type ClientOptions struct {
+	Timeout          time.Duration
+	ConnectTimeout   time.Duration
+	UserAgent        string
+	MaxResponseBytes int64
+	// RequireHTTPS rejects plain-http nodes other than loopback hosts.
+	RequireHTTPS bool
+}
+
 // Client is a JSON-RPC client for interacting with Hive nodes.
 type Client struct {
 	Nodes            []string
 	Timeout          int
 	CurrentNodeIndex int
 	MaxResponseBytes int64
+	UserAgent        string
 	mutex            sync.Mutex
 	httpClient       *http.Client
+}
+
+// isLoopbackHost reports whether host is localhost or a loopback IP address.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+// ValidateNodeURLs checks node URLs: https is always accepted; plain http is only
+// accepted for loopback hosts unless allowInsecure is true; any other scheme or
+// unparseable URL is rejected.
+func ValidateNodeURLs(nodes []string, allowInsecure bool) error {
+	for _, raw := range nodes {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			if err != nil {
+				return fmt.Errorf("unparseable node URL %q: %w", raw, err)
+			}
+			return fmt.Errorf("unparseable node URL %q: missing scheme or host", raw)
+		}
+		host := u.Hostname()
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+		case "http":
+			if !allowInsecure && !isLoopbackHost(host) {
+				return fmt.Errorf("refusing plain-http node %q: use https, a localhost node, or allowInsecure", host)
+			}
+		default:
+			return fmt.Errorf("unsupported node URL scheme %q for host %q", u.Scheme, host)
+		}
+	}
+	return nil
+}
+
+// NewHTTPClient builds an *http.Client with redirects disabled and optional timeouts.
+func NewHTTPClient(timeout, connectTimeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	hc := &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	if connectTimeout > 0 {
+		dialer := &net.Dialer{Timeout: connectTimeout}
+		hc.Transport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         dialer.DialContext,
+			ForceAttemptHTTP2:   true,
+			TLSHandshakeTimeout: connectTimeout,
+		}
+	}
+	return hc
+}
+
+// NewClientWithOptions creates a validated Client with explicit hardening options.
+func NewClientWithOptions(nodes []string, opts ClientOptions) (*Client, error) {
+	if err := ValidateNodeURLs(nodes, !opts.RequireHTTPS); err != nil {
+		return nil, err
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	maxBytes := opts.MaxResponseBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxResponseBytes
+	}
+	return &Client{
+		Nodes:            nodes,
+		Timeout:          int(timeout / time.Second),
+		CurrentNodeIndex: -1,
+		MaxResponseBytes: maxBytes,
+		UserAgent:        opts.UserAgent,
+		httpClient:       NewHTTPClient(timeout, opts.ConnectTimeout),
+	}, nil
 }
 
 // NewClient creates a new Client with redirects disabled and a 32 MiB response body cap.
@@ -36,12 +130,7 @@ func NewClient(nodes []string, timeout int) *Client {
 		Timeout:          timeout,
 		CurrentNodeIndex: -1,
 		MaxResponseBytes: DefaultMaxResponseBytes,
-		httpClient: &http.Client{
-			Timeout: time.Duration(timeout) * time.Second,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		httpClient:       NewHTTPClient(time.Duration(timeout)*time.Second, 0),
 	}
 }
 
@@ -157,6 +246,9 @@ func (c *Client) Call(api string, method string, params any) (any, error) {
 				return nil, err
 			}
 			req.Header.Set("Content-Type", "application/json")
+			if c.UserAgent != "" {
+				req.Header.Set("User-Agent", c.UserAgent)
+			}
 
 			var result map[string]any
 			err = func() error {

@@ -3,13 +3,17 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/srbde/hive-anther/transaction"
 )
 
 func TestClientGetNextNode(t *testing.T) {
@@ -557,4 +561,179 @@ func TestCallRejectsOversizedResponse(t *testing.T) {
 	if !strings.Contains(err.Error(), "cap") {
 		t.Fatalf("expected cap error, got: %v", err)
 	}
+}
+
+func TestValidateNodeURLsAndOptions(t *testing.T) {
+	if err := ValidateNodeURLs([]string{"https://api.hive.blog"}, false); err != nil {
+		t.Fatalf("expected https ok: %v", err)
+	}
+	if err := ValidateNodeURLs([]string{"http://127.0.0.1:8091", "http://localhost", "http://[::1]:8091"}, false); err != nil {
+		t.Fatalf("expected loopback http ok: %v", err)
+	}
+	if err := ValidateNodeURLs([]string{"http://api.hive.blog"}, false); err == nil {
+		t.Fatalf("expected remote plain-http to fail when allowInsecure=false")
+	}
+	if err := ValidateNodeURLs([]string{"http://api.hive.blog"}, true); err != nil {
+		t.Fatalf("expected remote plain-http ok when allowInsecure=true: %v", err)
+	}
+	if err := ValidateNodeURLs([]string{"ftp://api.hive.blog"}, true); err == nil {
+		t.Fatalf("expected ftp scheme to fail")
+	}
+	if err := ValidateNodeURLs([]string{"not a url"}, true); err == nil {
+		t.Fatalf("expected unparseable URL to fail")
+	}
+
+	if _, err := NewClientWithOptions([]string{"http://api.example.com"}, ClientOptions{RequireHTTPS: true}); err == nil {
+		t.Fatalf("expected RequireHTTPS to reject remote http")
+	}
+	if _, err := NewClientWithOptions([]string{"http://127.0.0.1:8091"}, ClientOptions{RequireHTTPS: true}); err != nil {
+		t.Fatalf("expected RequireHTTPS to allow loopback http: %v", err)
+	}
+}
+
+func signedTestTx(t *testing.T) *transaction.Transaction {
+	t.Helper()
+	tx := transaction.NewTransaction(nil)
+	tx.RefBlockNum = 1
+	tx.RefBlockPrefix = 2
+	tx.Expiration = time.Unix(1_800_000_000, 0).UTC()
+	tx.AppendOp(&transaction.Transfer{
+		From:   "alice",
+		To:     "bob",
+		Amount: "1.000 HIVE",
+		Memo:   "",
+	})
+	if err := tx.Sign("5J3mBbAH58CpQ3Y5RNJpUKPE62SQ5tfcvU2JpbnkeyhfsYB1Jcn"); err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+	return tx
+}
+
+func TestBroadcastTransactionSynchronous(t *testing.T) {
+	tx := signedTestTx(t)
+	txID, err := tx.ID()
+	if err != nil {
+		t.Fatalf("tx.ID failed: %v", err)
+	}
+
+	t.Run("not sent when empty nodes or unsigned", func(t *testing.T) {
+		c := NewClient(nil, 2)
+		if _, err := c.BroadcastTransactionSynchronous(tx); !errors.Is(err, ErrBroadcastNotSent) {
+			t.Fatalf("expected ErrBroadcastNotSent, got %v", err)
+		}
+		unsigned := transaction.NewTransaction(nil)
+		c2 := NewClient([]string{"http://127.0.0.1:1"}, 2)
+		if _, err := c2.BroadcastTransactionSynchronous(unsigned); !errors.Is(err, ErrBroadcastNotSent) {
+			t.Fatalf("expected ErrBroadcastNotSent, got %v", err)
+		}
+	})
+
+	t.Run("failover and confirm", func(t *testing.T) {
+		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer bad.Close()
+
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"result": map[string]any{
+					"id":        txID,
+					"block_num": 77,
+					"trx_num":   3,
+					"expired":   false,
+				},
+			})
+		}))
+		defer good.Close()
+
+		c := NewClient([]string{bad.URL, good.URL}, 2)
+		receipt, err := c.BroadcastTransactionSynchronous(tx)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if receipt.TxID != txID || receipt.BlockNum == nil || *receipt.BlockNum != 77 || receipt.TrxNum == nil || *receipt.TrxNum != 3 {
+			t.Fatalf("unexpected receipt: %+v", receipt)
+		}
+	})
+
+	t.Run("single pass outcome unknown", func(t *testing.T) {
+		var hitsA, hitsB int64
+		a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt64(&hitsA, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"result":  map[string]any{"id": strings.Repeat("00", 20), "expired": false},
+			})
+		}))
+		defer a.Close()
+		b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt64(&hitsB, 1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer b.Close()
+
+		c := NewClient([]string{a.URL, b.URL}, 2)
+		if _, err := c.BroadcastTransactionSynchronous(tx); !errors.Is(err, ErrBroadcastOutcomeUnknown) {
+			t.Fatalf("expected ErrBroadcastOutcomeUnknown, got %v", err)
+		}
+		if atomic.LoadInt64(&hitsA) != 1 || atomic.LoadInt64(&hitsB) != 1 {
+			t.Fatalf("expected single pass (1 hit each), got a=%d b=%d", hitsA, hitsB)
+		}
+	})
+
+	t.Run("duplicate on first node or after connect refused is not success", func(t *testing.T) {
+		dup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"error":   map[string]any{"code": -32000, "message": "Duplicate transaction"},
+			})
+		}))
+		defer dup.Close()
+
+		c := NewClient([]string{dup.URL}, 2)
+		if _, err := c.BroadcastTransactionSynchronous(tx); !errors.Is(err, ErrBroadcastOutcomeUnknown) {
+			t.Fatalf("expected ErrBroadcastOutcomeUnknown on first-node duplicate, got %v", err)
+		}
+
+		// Closed port refuses TCP connection; duplicate on second node must still not be trusted.
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen failed: %v", err)
+		}
+		deadURL := "http://" + ln.Addr().String()
+		_ = ln.Close()
+
+		c2 := NewClient([]string{deadURL, dup.URL}, 2)
+		if _, err := c2.BroadcastTransactionSynchronous(tx); !errors.Is(err, ErrBroadcastOutcomeUnknown) {
+			t.Fatalf("expected ErrBroadcastOutcomeUnknown after connect-refused, got %v", err)
+		}
+	})
+
+	t.Run("duplicate after earlier node reached is confirmed", func(t *testing.T) {
+		first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer first.Close()
+		second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"error":   map[string]any{"code": -32000, "message": "Duplicate transaction check failed"},
+			})
+		}))
+		defer second.Close()
+
+		c := NewClient([]string{first.URL, second.URL}, 2)
+		receipt, err := c.BroadcastTransactionSynchronous(tx)
+		if err != nil {
+			t.Fatalf("expected duplicate after earlier node to confirm, got: %v", err)
+		}
+		if receipt.TxID != txID {
+			t.Fatalf("unexpected txID: %s", receipt.TxID)
+		}
+	})
 }
