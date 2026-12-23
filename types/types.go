@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,10 +55,15 @@ func (ht Time) String() string {
 	return time.Time(ht).Format("2006-01-02T15:04:05")
 }
 
-// Amount represents a Hive asset (e.g., "100.000 HIVE").
+// Amount represents a Hive asset (e.g., "100.000 HIVE" or "500000.123456 VESTS").
+// ParseAmount, AmountFromBytes, and NewAmountFromSatoshis preserve exact integer base units
+// in Satoshis/Precision without float64 rounding loss.
 type Amount struct {
-	Value  float64
-	Symbol string
+	Value     float64
+	Symbol    string
+	Satoshis  int64
+	Precision uint8
+	hasExact  bool
 }
 
 // Wire symbol aliases for legacy STEEM compatibility
@@ -76,11 +82,29 @@ var DisplaySymbolAliases = map[string]string{
 // Asset metadata for serialization
 var AssetMetadata = map[string]map[string]any{
 	"HIVE":  {"precision": int64(3)},
+	"STEEM": {"precision": int64(3)},
 	"HBD":   {"precision": int64(3)},
+	"SBD":   {"precision": int64(3)},
 	"VESTS": {"precision": int64(6)},
 }
 
-// NewAmount creates a new Amount from a value and symbol.
+func expectedPrecision(symbol string) (uint8, error) {
+	meta, ok := AssetMetadata[symbol]
+	if !ok {
+		return 0, fmt.Errorf("unknown asset symbol: %s", symbol)
+	}
+	return uint8(meta["precision"].(int64)), nil
+}
+
+func pow10Uint64(p uint8) uint64 {
+	scale := uint64(1)
+	for range p {
+		scale *= 10
+	}
+	return scale
+}
+
+// NewAmount creates a new Amount from a float64 value and symbol.
 func NewAmount(value float64, symbol string) *Amount {
 	return &Amount{
 		Value:  value,
@@ -88,42 +112,161 @@ func NewAmount(value float64, symbol string) *Amount {
 	}
 }
 
-// ParseAmount parses a string like "100.000 HIVE" into an Amount.
+// NewAmountFromSatoshis creates an exact Amount from integer base units, precision, and symbol.
+func NewAmountFromSatoshis(satoshis int64, precision uint8, symbol string) (*Amount, error) {
+	expected, err := expectedPrecision(symbol)
+	if err != nil {
+		return nil, err
+	}
+	if precision != expected {
+		return nil, fmt.Errorf("invalid precision %d for %s (expected %d)", precision, symbol, expected)
+	}
+	return &Amount{
+		Value:     float64(satoshis) / math.Pow(10, float64(precision)),
+		Symbol:    symbol,
+		Satoshis:  satoshis,
+		Precision: precision,
+		hasExact:  true,
+	}, nil
+}
+
+// ParseAmount parses a string like "100.000 HIVE" or "500000.123456 VESTS" into an exact Amount.
 func ParseAmount(s string) (*Amount, error) {
 	parts := strings.Fields(s)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid amount format: %s", s)
 	}
 
-	value, err := parseFloat(parts[0])
+	numStr := parts[0]
+	symbol := parts[1]
+	precision, err := expectedPrecision(symbol)
 	if err != nil {
-		return nil, fmt.Errorf("invalid amount value: %s", parts[0])
+		return nil, err
+	}
+
+	negative := false
+	unsignedStr := numStr
+	if strings.HasPrefix(unsignedStr, "-") {
+		negative = true
+		unsignedStr = unsignedStr[1:]
+	}
+
+	wholeStr, fracStr, hasDot := strings.Cut(unsignedStr, ".")
+	if hasDot && strings.Contains(fracStr, ".") {
+		return nil, fmt.Errorf("invalid amount value: %s", numStr)
+	}
+	if wholeStr == "" || !allASCIIDigits(wholeStr) || !allASCIIDigits(fracStr) {
+		return nil, fmt.Errorf("invalid amount value: %s", numStr)
+	}
+	if len(fracStr) > int(precision) {
+		return nil, fmt.Errorf("too many decimal places for %s (max %d): %s", symbol, precision, numStr)
+	}
+
+	whole, err := strconv.ParseUint(wholeStr, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid amount integer part: %w", err)
+	}
+
+	var frac uint64
+	if fracStr != "" {
+		fracRaw, err := strconv.ParseUint(fracStr, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid amount fractional part: %w", err)
+		}
+		frac = fracRaw * pow10Uint64(precision-uint8(len(fracStr)))
+	}
+
+	scale := pow10Uint64(precision)
+	if whole > math.MaxUint64/scale {
+		return nil, fmt.Errorf("amount overflow: %s", s)
+	}
+	scaledWhole := whole * scale
+	if scaledWhole > math.MaxUint64-frac {
+		return nil, fmt.Errorf("amount overflow: %s", s)
+	}
+	total := scaledWhole + frac
+
+	var satoshis int64
+	if negative {
+		if total == uint64(math.MaxInt64)+1 {
+			satoshis = math.MinInt64
+		} else if total <= math.MaxInt64 {
+			satoshis = -int64(total)
+		} else {
+			return nil, fmt.Errorf("amount underflow: %s", s)
+		}
+	} else {
+		if total > math.MaxInt64 {
+			return nil, fmt.Errorf("amount overflow: %s", s)
+		}
+		satoshis = int64(total)
 	}
 
 	return &Amount{
-		Value:  value,
-		Symbol: parts[1],
+		Value:     float64(satoshis) / math.Pow(10, float64(precision)),
+		Symbol:    symbol,
+		Satoshis:  satoshis,
+		Precision: precision,
+		hasExact:  true,
 	}, nil
 }
 
-// String returns the string representation of the amount.
+func allASCIIDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// String returns the formatted string representation of the amount using its asset precision.
 func (a *Amount) String() string {
-	return fmt.Sprintf("%.3f %s", a.Value, a.Symbol)
+	if a.hasExact {
+		sign := ""
+		var abs uint64
+		if a.Satoshis < 0 {
+			sign = "-"
+			if a.Satoshis == math.MinInt64 {
+				abs = uint64(math.MaxInt64) + 1
+			} else {
+				abs = uint64(-a.Satoshis)
+			}
+		} else {
+			abs = uint64(a.Satoshis)
+		}
+		if a.Precision == 0 {
+			return fmt.Sprintf("%s%d %s", sign, abs, a.Symbol)
+		}
+		scale := pow10Uint64(a.Precision)
+		whole := abs / scale
+		frac := abs % scale
+		return fmt.Sprintf("%s%d.%0*d %s", sign, whole, int(a.Precision), frac, a.Symbol)
+	}
+	precision := uint8(3)
+	if p, err := expectedPrecision(a.Symbol); err == nil {
+		precision = p
+	}
+	return fmt.Sprintf("%.*f %s", int(precision), a.Value, a.Symbol)
 }
 
 // Bytes returns the binary representation of the amount for wire serialization.
 // This handles the HIVE->STEEM and HBD->SBD conversion for signing.
 func (a *Amount) Bytes() ([]byte, error) {
-	// Get asset metadata
-	meta, ok := AssetMetadata[a.Symbol]
-	if !ok {
-		return nil, fmt.Errorf("unknown asset symbol: %s", a.Symbol)
+	precision, err := expectedPrecision(a.Symbol)
+	if err != nil {
+		return nil, err
 	}
 
-	precision := meta["precision"].(int64)
-
-	// Convert amount to satoshis (smallest unit)
-	amountSatoshis := int64(math.Round(a.Value * math.Pow(10, float64(precision))))
+	var amountSatoshis int64
+	if a.hasExact {
+		if a.Precision != precision {
+			return nil, fmt.Errorf("invalid precision %d for %s (expected %d)", a.Precision, a.Symbol, precision)
+		}
+		amountSatoshis = a.Satoshis
+	} else {
+		amountSatoshis = int64(math.Round(a.Value * math.Pow(10, float64(precision))))
+	}
 
 	// Get wire symbol (for legacy STEEM compatibility)
 	wireSymbol := WireSymbolAliases[a.Symbol]
@@ -140,7 +283,7 @@ func (a *Amount) Bytes() ([]byte, error) {
 	}
 
 	// Write precision as uint8
-	buf.WriteByte(byte(precision))
+	buf.WriteByte(precision)
 
 	// Write symbol (ASCII encoded, padded to 7 bytes)
 	symbolBytes := []byte(wireSymbol)
@@ -156,13 +299,6 @@ func (a *Amount) Bytes() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// parseFloat parses a string to float64.
-func parseFloat(s string) (float64, error) {
-	var f float64
-	_, err := fmt.Sscanf(s, "%f", &f)
-	return f, err
-}
-
 // AmountFromBytes deserializes an Amount from binary wire format.
 // Format: int64 LE (satoshis) + uint8 (precision) + 7 bytes (symbol, null-padded).
 func AmountFromBytes(r *bytes.Reader) (*Amount, error) {
@@ -175,10 +311,13 @@ func AmountFromBytes(r *bytes.Reader) (*Amount, error) {
 	if err := binary.Read(r, binary.LittleEndian, &precision); err != nil {
 		return nil, fmt.Errorf("reading precision: %w", err)
 	}
+	if precision > 18 {
+		return nil, fmt.Errorf("invalid asset precision: %d", precision)
+	}
 
 	symbolBuf := make([]byte, 7)
-	if _, err := r.Read(symbolBuf); err != nil {
-		return nil, fmt.Errorf("reading symbol: %w", err)
+	if n, err := r.Read(symbolBuf); err != nil || n != 7 {
+		return nil, fmt.Errorf("reading symbol: unexpected end")
 	}
 
 	wireSymbol := strings.TrimRight(string(symbolBuf), "\x00")
@@ -189,8 +328,11 @@ func AmountFromBytes(r *bytes.Reader) (*Amount, error) {
 
 	value := float64(satoshis) / math.Pow(10, float64(precision))
 	return &Amount{
-		Value:  value,
-		Symbol: displaySymbol,
+		Value:     value,
+		Symbol:    displaySymbol,
+		Satoshis:  satoshis,
+		Precision: precision,
+		hasExact:  true,
 	}, nil
 }
 
@@ -610,4 +752,24 @@ type VestingDelegation struct {
 	Delegatee         string `json:"delegatee"`
 	VestingShares     string `json:"vesting_shares"`
 	MinDelegationTime Time   `json:"min_delegation_time"`
+}
+
+// WithdrawRoute represents a withdraw vesting route entry.
+type WithdrawRoute struct {
+	ID          uint64 `json:"id"`
+	FromAccount string `json:"from_account"`
+	ToAccount   string `json:"to_account"`
+	Percent     uint16 `json:"percent"`
+	AutoVest    bool   `json:"auto_vest"`
+}
+
+// SavingsWithdraw represents a pending savings withdrawal initiated from an account.
+type SavingsWithdraw struct {
+	ID        uint64 `json:"id"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Memo      string `json:"memo"`
+	RequestID uint32 `json:"request_id"`
+	Amount    string `json:"amount"`
+	Complete  Time   `json:"complete"`
 }

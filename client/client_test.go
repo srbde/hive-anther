@@ -736,3 +736,55 @@ func TestBroadcastTransactionSynchronous(t *testing.T) {
 		}
 	})
 }
+
+func TestGetWithdrawRoutesAndSavingsWithdrawFrom(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		method := payload["method"].(string)
+		resp := map[string]any{"jsonrpc": "2.0", "id": 1}
+		switch method {
+		case "condenser_api.get_withdraw_routes":
+			resp["result"] = []any{
+				map[string]any{
+					"id":           42,
+					"from_account": "coldvault",
+					"to_account":   "hotwallet",
+					"percent":      10000,
+					"auto_vest":    false,
+				},
+			}
+		case "condenser_api.get_savings_withdraw_from":
+			resp["result"] = []any{
+				map[string]any{
+					"id":         99,
+					"from":       "coldvault",
+					"to":         "hotwallet",
+					"memo":       "tranche-1",
+					"request_id": 7,
+					"amount":     "250.000 HBD",
+					"complete":   "2026-06-18T12:00:00",
+				},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	c := NewClient([]string{server.URL}, 2)
+	routes, err := c.GetWithdrawRoutes("coldvault", "outgoing")
+	if err != nil {
+		t.Fatalf("GetWithdrawRoutes failed: %v", err)
+	}
+	if len(routes) != 1 || routes[0].ID != 42 || routes[0].Percent != 10000 || routes[0].AutoVest {
+		t.Fatalf("unexpected routes: %+v", routes)
+	}
+
+	withdrawals, err := c.GetSavingsWithdrawFrom("coldvault")
+	if err != nil {
+		t.Fatalf("GetSavingsWithdrawFrom failed: %v", err)
+	}
+	if len(withdrawals) != 1 || withdrawals[0].ID != 99 || withdrawals[0].RequestID != 7 || withdrawals[0].Amount != "250.000 HBD" {
+		t.Fatalf("unexpected withdrawals: %+v", withdrawals)
+	}
+}

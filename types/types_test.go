@@ -364,3 +364,34 @@ func TestTimeUnmarshal(t *testing.T) {
 		}
 	})
 }
+
+func TestAmountExactPrecisionAboveFloat64Mantissa(t *testing.T) {
+	// 9007199254740993 > 2^53 (float64 loses the low bit here).
+	const raw = "9007199254.740993 VESTS"
+	amt, err := ParseAmount(raw)
+	if err != nil {
+		t.Fatalf("ParseAmount failed: %v", err)
+	}
+	if amt.Satoshis != 9007199254740993 || amt.Precision != 6 {
+		t.Fatalf("got satoshis=%d precision=%d, want 9007199254740993 / 6", amt.Satoshis, amt.Precision)
+	}
+	if amt.String() != raw {
+		t.Fatalf("String()=%q, want %q", amt.String(), raw)
+	}
+	wire, err := amt.Bytes()
+	if err != nil {
+		t.Fatalf("Bytes() failed: %v", err)
+	}
+	gotSatoshis := int64(binary.LittleEndian.Uint64(wire[:8]))
+	if gotSatoshis != 9007199254740993 {
+		t.Fatalf("wire satoshis=%d, want 9007199254740993", gotSatoshis)
+	}
+
+	exact, err := NewAmountFromSatoshis(9007199254740993, 6, "VESTS")
+	if err != nil {
+		t.Fatalf("NewAmountFromSatoshis failed: %v", err)
+	}
+	if exact.String() != raw {
+		t.Fatalf("NewAmountFromSatoshis String()=%q, want %q", exact.String(), raw)
+	}
+}

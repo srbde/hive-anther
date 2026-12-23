@@ -193,3 +193,44 @@ func (c *Client) VestsToHP(vests float64) (float64, error) {
 
 	return vests * (fund.Value / shares.Value), nil
 }
+
+// GetWithdrawRoutes returns withdraw vesting routes for an account
+// (routeType: "outgoing", "incoming", or "all").
+func (c *Client) GetWithdrawRoutes(account, routeType string) ([]*types.WithdrawRoute, error) {
+	if account == "" {
+		return nil, fmt.Errorf("account name cannot be empty")
+	}
+	resp, err := c.Call("condenser_api", "get_withdraw_routes", []any{account, routeType})
+	if err != nil {
+		return nil, err
+	}
+	bytesVal, err := json.Marshal(resp)
+	if err != nil {
+		return nil, err
+	}
+	var routes []*types.WithdrawRoute
+	if err := json.Unmarshal(bytesVal, &routes); err != nil {
+		return nil, err
+	}
+	return routes, nil
+}
+
+// GetSavingsWithdrawFrom returns pending savings withdrawals initiated from an account.
+func (c *Client) GetSavingsWithdrawFrom(account string) ([]*types.SavingsWithdraw, error) {
+	if account == "" {
+		return nil, fmt.Errorf("account name cannot be empty")
+	}
+	resp, err := c.Call("condenser_api", "get_savings_withdraw_from", []any{account})
+	if err != nil {
+		return nil, err
+	}
+	bytesVal, err := json.Marshal(resp)
+	if err != nil {
+		return nil, err
+	}
+	var withdrawals []*types.SavingsWithdraw
+	if err := json.Unmarshal(bytesVal, &withdrawals); err != nil {
+		return nil, err
+	}
+	return withdrawals, nil
+}

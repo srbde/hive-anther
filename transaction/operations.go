@@ -44,22 +44,32 @@ func serializeAuthority(buf *bytes.Buffer, auth *Authority) error {
 		}
 	}
 
-	// 2. Serialize KeyAuths (sorted alphabetically by key string)
-	keyStrs := make([]string, 0, len(auth.KeyAuths))
-	for key := range auth.KeyAuths {
-		keyStrs = append(keyStrs, key)
+	// 2. Serialize KeyAuths (sorted by 33-byte compressed public key bytes, matching Hive flat_map order)
+	type keyAuthEntry struct {
+		keyBytes []byte
+		weight   uint16
 	}
-	sort.Strings(keyStrs)
-
-	n = binary.PutUvarint(varintBuf, uint64(len(keyStrs)))
-	buf.Write(varintBuf[:n])
-
-	for _, key := range keyStrs {
-		if err := serializePublicKey(buf, key); err != nil {
+	keyEntries := make([]keyAuthEntry, 0, len(auth.KeyAuths))
+	for key, weight := range auth.KeyAuths {
+		var keyBuf bytes.Buffer
+		if err := serializePublicKey(&keyBuf, key); err != nil {
 			return err
 		}
-		weight := auth.KeyAuths[key]
-		if err := binary.Write(buf, binary.LittleEndian, weight); err != nil {
+		keyEntries = append(keyEntries, keyAuthEntry{
+			keyBytes: keyBuf.Bytes(),
+			weight:   weight,
+		})
+	}
+	sort.Slice(keyEntries, func(i, j int) bool {
+		return bytes.Compare(keyEntries[i].keyBytes, keyEntries[j].keyBytes) < 0
+	})
+
+	n = binary.PutUvarint(varintBuf, uint64(len(keyEntries)))
+	buf.Write(varintBuf[:n])
+
+	for _, entry := range keyEntries {
+		buf.Write(entry.keyBytes)
+		if err := binary.Write(buf, binary.LittleEndian, entry.weight); err != nil {
 			return err
 		}
 	}
@@ -290,9 +300,21 @@ func (tv *TransferToVesting) Bytes() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// FromBytes deserializes TransferToVesting from binary bytes.
+// FromBytes deserializes TransferToVesting from binary bytes (after op ID has been read).
 func (tv *TransferToVesting) FromBytes(r *bytes.Reader) error {
-	return fmt.Errorf("TransferToVesting deserialization not implemented")
+	var err error
+	if tv.From, err = deserializeString(r); err != nil {
+		return err
+	}
+	if tv.To, err = deserializeString(r); err != nil {
+		return err
+	}
+	amt, err := types.AmountFromBytes(r)
+	if err != nil {
+		return err
+	}
+	tv.Amount = amt.String()
+	return nil
 }
 
 // WithdrawVesting represents a withdraw_vesting operation.
@@ -331,9 +353,261 @@ func (wv *WithdrawVesting) Bytes() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// FromBytes deserializes WithdrawVesting from binary bytes.
+// FromBytes deserializes WithdrawVesting from binary bytes (after op ID has been read).
 func (wv *WithdrawVesting) FromBytes(r *bytes.Reader) error {
-	return fmt.Errorf("WithdrawVesting deserialization not implemented")
+	var err error
+	if wv.Account, err = deserializeString(r); err != nil {
+		return err
+	}
+	amt, err := types.AmountFromBytes(r)
+	if err != nil {
+		return err
+	}
+	wv.VestingShares = amt.String()
+	return nil
+}
+
+// SetWithdrawVestingRoute represents a set_withdraw_vesting_route operation (op id 20).
+type SetWithdrawVestingRoute struct {
+	FromAccount string `json:"from_account"`
+	ToAccount   string `json:"to_account"`
+	Percent     uint16 `json:"percent"`
+	AutoVest    bool   `json:"auto_vest"`
+}
+
+func (sr *SetWithdrawVestingRoute) ToDict() (string, map[string]any) {
+	return "set_withdraw_vesting_route", map[string]any{
+		"from_account": sr.FromAccount,
+		"to_account":   sr.ToAccount,
+		"percent":      sr.Percent,
+		"auto_vest":    sr.AutoVest,
+	}
+}
+
+func (sr *SetWithdrawVestingRoute) Bytes() ([]byte, error) {
+	var buf bytes.Buffer
+	var varintBuf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(varintBuf[:], 20) // ID 20
+	buf.Write(varintBuf[:n])
+
+	if err := serializeString(&buf, sr.FromAccount); err != nil {
+		return nil, err
+	}
+	if err := serializeString(&buf, sr.ToAccount); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&buf, binary.LittleEndian, sr.Percent); err != nil {
+		return nil, err
+	}
+	if sr.AutoVest {
+		buf.WriteByte(1)
+	} else {
+		buf.WriteByte(0)
+	}
+	return buf.Bytes(), nil
+}
+
+// FromBytes deserializes SetWithdrawVestingRoute from binary bytes (after op ID has been read).
+func (sr *SetWithdrawVestingRoute) FromBytes(r *bytes.Reader) error {
+	var err error
+	if sr.FromAccount, err = deserializeString(r); err != nil {
+		return err
+	}
+	if sr.ToAccount, err = deserializeString(r); err != nil {
+		return err
+	}
+	if err = binary.Read(r, binary.LittleEndian, &sr.Percent); err != nil {
+		return fmt.Errorf("reading percent: %w", err)
+	}
+	b, err := r.ReadByte()
+	if err != nil {
+		return fmt.Errorf("reading auto_vest: %w", err)
+	}
+	switch b {
+	case 0:
+		sr.AutoVest = false
+	case 1:
+		sr.AutoVest = true
+	default:
+		return fmt.Errorf("invalid auto_vest boolean byte: %d", b)
+	}
+	return nil
+}
+
+// TransferToSavings represents a transfer_to_savings operation (op id 32).
+type TransferToSavings struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Amount string `json:"amount"`
+	Memo   string `json:"memo"`
+}
+
+func (ts *TransferToSavings) ToDict() (string, map[string]any) {
+	return "transfer_to_savings", map[string]any{
+		"from":   ts.From,
+		"to":     ts.To,
+		"amount": ts.Amount,
+		"memo":   ts.Memo,
+	}
+}
+
+func (ts *TransferToSavings) Bytes() ([]byte, error) {
+	var buf bytes.Buffer
+	var varintBuf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(varintBuf[:], 32) // ID 32
+	buf.Write(varintBuf[:n])
+
+	if err := serializeString(&buf, ts.From); err != nil {
+		return nil, err
+	}
+	if err := serializeString(&buf, ts.To); err != nil {
+		return nil, err
+	}
+	amt, err := types.ParseAmount(ts.Amount)
+	if err != nil {
+		return nil, err
+	}
+	amtBytes, err := amt.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(amtBytes)
+	if err := serializeString(&buf, ts.Memo); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// FromBytes deserializes TransferToSavings from binary bytes (after op ID has been read).
+func (ts *TransferToSavings) FromBytes(r *bytes.Reader) error {
+	var err error
+	if ts.From, err = deserializeString(r); err != nil {
+		return err
+	}
+	if ts.To, err = deserializeString(r); err != nil {
+		return err
+	}
+	amt, err := types.AmountFromBytes(r)
+	if err != nil {
+		return err
+	}
+	ts.Amount = amt.String()
+	if ts.Memo, err = deserializeString(r); err != nil {
+		return err
+	}
+	return nil
+}
+
+// TransferFromSavings represents a transfer_from_savings operation (op id 33).
+type TransferFromSavings struct {
+	From      string `json:"from"`
+	RequestID uint32 `json:"request_id"`
+	To        string `json:"to"`
+	Amount    string `json:"amount"`
+	Memo      string `json:"memo"`
+}
+
+func (tfs *TransferFromSavings) ToDict() (string, map[string]any) {
+	return "transfer_from_savings", map[string]any{
+		"from":       tfs.From,
+		"request_id": tfs.RequestID,
+		"to":         tfs.To,
+		"amount":     tfs.Amount,
+		"memo":       tfs.Memo,
+	}
+}
+
+func (tfs *TransferFromSavings) Bytes() ([]byte, error) {
+	var buf bytes.Buffer
+	var varintBuf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(varintBuf[:], 33) // ID 33
+	buf.Write(varintBuf[:n])
+
+	if err := serializeString(&buf, tfs.From); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&buf, binary.LittleEndian, tfs.RequestID); err != nil {
+		return nil, err
+	}
+	if err := serializeString(&buf, tfs.To); err != nil {
+		return nil, err
+	}
+	amt, err := types.ParseAmount(tfs.Amount)
+	if err != nil {
+		return nil, err
+	}
+	amtBytes, err := amt.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(amtBytes)
+	if err := serializeString(&buf, tfs.Memo); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// FromBytes deserializes TransferFromSavings from binary bytes (after op ID has been read).
+func (tfs *TransferFromSavings) FromBytes(r *bytes.Reader) error {
+	var err error
+	if tfs.From, err = deserializeString(r); err != nil {
+		return err
+	}
+	if err = binary.Read(r, binary.LittleEndian, &tfs.RequestID); err != nil {
+		return fmt.Errorf("reading request_id: %w", err)
+	}
+	if tfs.To, err = deserializeString(r); err != nil {
+		return err
+	}
+	amt, err := types.AmountFromBytes(r)
+	if err != nil {
+		return err
+	}
+	tfs.Amount = amt.String()
+	if tfs.Memo, err = deserializeString(r); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CancelTransferFromSavings represents a cancel_transfer_from_savings operation (op id 34).
+type CancelTransferFromSavings struct {
+	From      string `json:"from"`
+	RequestID uint32 `json:"request_id"`
+}
+
+func (cfs *CancelTransferFromSavings) ToDict() (string, map[string]any) {
+	return "cancel_transfer_from_savings", map[string]any{
+		"from":       cfs.From,
+		"request_id": cfs.RequestID,
+	}
+}
+
+func (cfs *CancelTransferFromSavings) Bytes() ([]byte, error) {
+	var buf bytes.Buffer
+	var varintBuf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(varintBuf[:], 34) // ID 34
+	buf.Write(varintBuf[:n])
+
+	if err := serializeString(&buf, cfs.From); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&buf, binary.LittleEndian, cfs.RequestID); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// FromBytes deserializes CancelTransferFromSavings from binary bytes (after op ID has been read).
+func (cfs *CancelTransferFromSavings) FromBytes(r *bytes.Reader) error {
+	var err error
+	if cfs.From, err = deserializeString(r); err != nil {
+		return err
+	}
+	if err = binary.Read(r, binary.LittleEndian, &cfs.RequestID); err != nil {
+		return fmt.Errorf("reading request_id: %w", err)
+	}
+	return nil
 }
 
 // DelegateVestingShares represents a delegate_vesting_shares operation.

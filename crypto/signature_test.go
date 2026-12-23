@@ -228,3 +228,55 @@ func TestIsCanonicalSignatureChecks(t *testing.T) {
 		t.Fatalf("expected redundant leading zero in s to fail")
 	}
 }
+
+func TestDecodePublicKeyAndPublicKeyFromBytes(t *testing.T) {
+	wif := generateTestWIF(t)
+	privBytes, err := DecodeWIF(wif)
+	if err != nil {
+		t.Fatalf("DecodeWIF failed: %v", err)
+	}
+	pubFromWIF, err := WIFToPublicKey(wif)
+	if err != nil {
+		t.Fatalf("WIFToPublicKey failed: %v", err)
+	}
+	pubFromBytes, err := PublicKeyFromBytes(privBytes)
+	if err != nil {
+		t.Fatalf("PublicKeyFromBytes failed: %v", err)
+	}
+	if pubFromBytes != pubFromWIF {
+		t.Fatalf("PublicKeyFromBytes=%s, want %s", pubFromBytes, pubFromWIF)
+	}
+
+	decoded, err := DecodePublicKey(pubFromWIF)
+	if err != nil {
+		t.Fatalf("DecodePublicKey failed: %v", err)
+	}
+	if len(decoded) != 33 {
+		t.Fatalf("expected 33 bytes, got %d", len(decoded))
+	}
+
+	// TST prefix should also decode cleanly.
+	tstKey := "TST" + pubFromWIF[3:]
+	decodedTST, err := DecodePublicKey(tstKey)
+	if err != nil {
+		t.Fatalf("DecodePublicKey(TST) failed: %v", err)
+	}
+	if hex.EncodeToString(decodedTST) != hex.EncodeToString(decoded) {
+		t.Fatalf("TST key bytes differ from STM key bytes")
+	}
+
+	// Malformed / short inputs must return errors without panicking.
+	for _, bad := range []string{"", "STM", "TST", "STM1", "STMinvalid", pubFromWIF[:len(pubFromWIF)-1] + "1"} {
+		if _, err := DecodePublicKey(bad); err == nil {
+			t.Fatalf("expected error for malformed public key %q", bad)
+		}
+	}
+
+	// Invalid private key slices.
+	if _, err := PublicKeyFromBytes(make([]byte, 31)); err == nil {
+		t.Fatalf("expected error for 31-byte key")
+	}
+	if _, err := PublicKeyFromBytes(make([]byte, 32)); err == nil {
+		t.Fatalf("expected error for zero scalar key")
+	}
+}
