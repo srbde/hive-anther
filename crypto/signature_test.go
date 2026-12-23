@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -148,5 +149,82 @@ func TestWIFToPublicKey(t *testing.T) {
 	// Verify decoding an invalid WIF fails
 	if _, err := WIFToPublicKey("invalid-wif"); err == nil {
 		t.Errorf("expected error when decoding invalid WIF")
+	}
+}
+
+func TestSignaturesAreAlwaysCanonicalAndRecoverable(t *testing.T) {
+	wif := generateTestWIF(t)
+	expectedPub, err := WIFToPublicKey(wif)
+	if err != nil {
+		t.Fatalf("WIFToPublicKey failed: %v", err)
+	}
+	chainIDBytes, err := hex.DecodeString(HiveChainID)
+	if err != nil {
+		t.Fatalf("failed to decode chain ID: %v", err)
+	}
+
+	var buf [4]byte
+	for i := uint32(0); i < 300; i++ {
+		binary.LittleEndian.PutUint32(buf[:], i)
+		sigHex, err := SignTransactionBytesWithChainID(buf[:], wif, HiveChainID)
+		if err != nil {
+			t.Fatalf("SignTransactionBytesWithChainID(%d) failed: %v", i, err)
+		}
+		raw, err := hex.DecodeString(sigHex)
+		if err != nil {
+			t.Fatalf("hex.DecodeString(%d) failed: %v", i, err)
+		}
+		if !IsCanonicalSignature(raw) {
+			t.Fatalf("non-canonical signature at iteration %d: %s", i, sigHex)
+		}
+
+		msg := append(append([]byte(nil), chainIDBytes...), buf[:]...)
+		digest := sha256.Sum256(msg)
+		recovered, err := RecoverKeyFromSignature(sigHex, digest[:])
+		if err != nil {
+			t.Fatalf("RecoverKeyFromSignature(%d) failed: %v", i, err)
+		}
+		if recovered != expectedPub {
+			t.Fatalf("iteration %d: recovered %s, want %s", i, recovered, expectedPub)
+		}
+	}
+}
+
+func TestIsCanonicalSignatureChecks(t *testing.T) {
+	if IsCanonicalSignature(make([]byte, 64)) {
+		t.Fatalf("expected 64-byte slice to be rejected")
+	}
+	valid := make([]byte, 65)
+	valid[0] = 31
+	valid[1] = 0x7f
+	valid[33] = 0x7f
+	if !IsCanonicalSignature(valid) {
+		t.Fatalf("expected valid canonical signature to pass")
+	}
+
+	highR := append([]byte(nil), valid...)
+	highR[1] = 0x80
+	if IsCanonicalSignature(highR) {
+		t.Fatalf("expected high-bit r to fail")
+	}
+
+	redundantZeroR := append([]byte(nil), valid...)
+	redundantZeroR[1] = 0x00
+	redundantZeroR[2] = 0x7f
+	if IsCanonicalSignature(redundantZeroR) {
+		t.Fatalf("expected redundant leading zero in r to fail")
+	}
+
+	highS := append([]byte(nil), valid...)
+	highS[33] = 0x80
+	if IsCanonicalSignature(highS) {
+		t.Fatalf("expected high-bit s to fail")
+	}
+
+	redundantZeroS := append([]byte(nil), valid...)
+	redundantZeroS[33] = 0x00
+	redundantZeroS[34] = 0x7f
+	if IsCanonicalSignature(redundantZeroS) {
+		t.Fatalf("expected redundant leading zero in s to fail")
 	}
 }
