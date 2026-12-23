@@ -225,10 +225,10 @@ func TestClientStickyFailover(t *testing.T) {
 }
 
 func TestCallStickyBehavior(t *testing.T) {
-	var callCount1, callCount2 int
+	var callCount1, callCount2 atomic.Int64
 
 	server1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount1++
+		callCount1.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -238,7 +238,7 @@ func TestCallStickyBehavior(t *testing.T) {
 	defer server1.Close()
 
 	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount2++
+		callCount2.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -261,17 +261,17 @@ func TestCallStickyBehavior(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if callCount1 != 2 || callCount2 != 0 {
-		t.Fatalf("expected 2 calls to server1 and 0 to server2, got %d and %d", callCount1, callCount2)
+	if callCount1.Load() != 2 || callCount2.Load() != 0 {
+		t.Fatalf("expected 2 calls to server1 and 0 to server2, got %d and %d", callCount1.Load(), callCount2.Load())
 	}
 }
 
 func TestCallStickyFailover(t *testing.T) {
-	var callCount1, callCount2 int
+	var callCount1, callCount2 atomic.Int64
 
 	// Server1 will fail (return 500 error / connection closed / transport error)
 	server1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount1++
+		callCount1.Add(1)
 		// Close connection immediately to simulate transport error
 		hj, ok := w.(http.Hijacker)
 		if ok {
@@ -285,7 +285,7 @@ func TestCallStickyFailover(t *testing.T) {
 
 	// Server2 will succeed
 	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount2++
+		callCount2.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -302,8 +302,8 @@ func TestCallStickyFailover(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if callCount1 != 1 || callCount2 != 1 {
-		t.Fatalf("expected 1 call to server1 and 1 to server2, got %d and %d", callCount1, callCount2)
+	if callCount1.Load() != 1 || callCount2.Load() != 1 {
+		t.Fatalf("expected 1 call to server1 and 1 to server2, got %d and %d", callCount1.Load(), callCount2.Load())
 	}
 
 	// Subsequent call should immediately hit server2 (since it is sticky now)
@@ -312,8 +312,8 @@ func TestCallStickyFailover(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if callCount1 != 1 || callCount2 != 2 {
-		t.Fatalf("expected server2 to be sticky, got call counts: server1=%d, server2=%d", callCount1, callCount2)
+	if callCount1.Load() != 1 || callCount2.Load() != 2 {
+		t.Fatalf("expected server2 to be sticky, got call counts: server1=%d, server2=%d", callCount1.Load(), callCount2.Load())
 	}
 }
 
@@ -457,11 +457,11 @@ func TestGetOpsInBlockRange(t *testing.T) {
 }
 
 func TestClientFailoverHttpStatusAndJsonRpcCode(t *testing.T) {
-	var callCount1, callCount2 int
+	var callCount1, callCount2 atomic.Int64
 
 	// Server 1 returns 502 Bad Gateway
 	server1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount1++
+		callCount1.Add(1)
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write([]byte("502 Bad Gateway"))
 	}))
@@ -469,8 +469,7 @@ func TestClientFailoverHttpStatusAndJsonRpcCode(t *testing.T) {
 
 	// Server 2 returns JSON-RPC -32603 Internal Error first time, succeeds second time
 	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount2++
-		if callCount2 == 1 {
+		if callCount2.Add(1) == 1 {
 			response := map[string]any{
 				"jsonrpc": "2.0",
 				"id":      1,
@@ -503,12 +502,12 @@ func TestClientFailoverHttpStatusAndJsonRpcCode(t *testing.T) {
 		t.Fatalf("expected result 'success', got %v", res)
 	}
 
-	if callCount1 != 2 {
-		t.Fatalf("expected 2 calls to server1, got %d", callCount1)
+	if callCount1.Load() != 2 {
+		t.Fatalf("expected 2 calls to server1, got %d", callCount1.Load())
 	}
 
-	if callCount2 != 2 {
-		t.Fatalf("expected 2 calls to server2, got %d", callCount2)
+	if callCount2.Load() != 2 {
+		t.Fatalf("expected 2 calls to server2, got %d", callCount2.Load())
 	}
 }
 
