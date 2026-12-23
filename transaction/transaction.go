@@ -23,12 +23,25 @@ type RPCClient interface {
 
 // OperationNames maps operation names to their numeric IDs
 var OperationNames = map[string]int{
-	"vote":               0,
-	"comment":            1,
-	"transfer":           2,
-	"limit_order_create": 5,
-	"comment_options":    19,
-	"custom_json":        18,
+	"vote":                         0,
+	"comment":                      1,
+	"transfer":                     2,
+	"transfer_to_vesting":          3,
+	"withdraw_vesting":             4,
+	"limit_order_create":           5,
+	"account_update":               10,
+	"delete_comment":               17,
+	"custom_json":                  18,
+	"comment_options":              19,
+	"set_withdraw_vesting_route":   20,
+	"claim_account":                22,
+	"create_claimed_account":       23,
+	"transfer_to_savings":          32,
+	"transfer_from_savings":        33,
+	"cancel_transfer_from_savings": 34,
+	"claim_reward_balance":         39,
+	"delegate_vesting_shares":      40,
+	"recurrent_transfer":           49,
 }
 
 // Transaction represents a Hive transaction.
@@ -63,8 +76,13 @@ func (tx *Transaction) AppendOp(op Operation) {
 	tx.Operations = append(tx.Operations, op)
 }
 
-// Sign the transaction with a private key in WIF format.
+// Sign the transaction with a private key in WIF format using the default Hive mainnet chain ID.
 func (tx *Transaction) Sign(wif string) error {
+	return tx.SignWithChainID(wif, cryptoutil.HiveChainID)
+}
+
+// SignWithChainID signs the transaction with a private key in WIF format and a custom chain ID.
+func (tx *Transaction) SignWithChainID(wif string, chainID string) error {
 	if tx.RefBlockNum == 0 || tx.RefBlockPrefix == 0 {
 		if tx.API == nil {
 			return errors.New("API not configured to get block params")
@@ -80,7 +98,7 @@ func (tx *Transaction) Sign(wif string) error {
 		return fmt.Errorf("error serializing transaction: %w", err)
 	}
 
-	signature, err := cryptoutil.SignTransactionBytes(txBytes, wif)
+	signature, err := cryptoutil.SignTransactionBytesWithChainID(txBytes, wif, chainID)
 	if err != nil {
 		return fmt.Errorf("error signing transaction: %w", err)
 	}
@@ -89,14 +107,34 @@ func (tx *Transaction) Sign(wif string) error {
 	return nil
 }
 
-// SignMany signs the transaction with multiple WIF keys.
+// SignMany signs the transaction with multiple WIF keys using the default Hive mainnet chain ID.
 func (tx *Transaction) SignMany(wifKeys []string) error {
+	return tx.SignManyWithChainID(wifKeys, cryptoutil.HiveChainID)
+}
+
+// SignManyWithChainID signs the transaction with multiple WIF keys and a custom chain ID.
+func (tx *Transaction) SignManyWithChainID(wifKeys []string, chainID string) error {
 	for _, wif := range wifKeys {
-		if err := tx.Sign(wif); err != nil {
+		if err := tx.SignWithChainID(wif, chainID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Digest returns the 32-byte signing digest SHA-256(chainID || tx.Bytes()).
+func (tx *Transaction) Digest(chainID string) ([32]byte, error) {
+	var zero [32]byte
+	txBytes, err := tx.Bytes()
+	if err != nil {
+		return zero, fmt.Errorf("failed to serialize transaction: %w", err)
+	}
+	chainBytes, err := hex.DecodeString(chainID)
+	if err != nil {
+		return zero, fmt.Errorf("invalid chain ID: %w", err)
+	}
+	message := append(chainBytes, txBytes...)
+	return sha256.Sum256(message), nil
 }
 
 // VerifyAuthority verifies if the accumulated signatures satisfy the provided authority's threshold using direct key auths.
@@ -510,10 +548,22 @@ func deserializeOp(opID uint64, r *bytes.Reader) (Operation, error) {
 		op = &Comment{}
 	case 2:
 		op = &Transfer{}
+	case 3:
+		op = &TransferToVesting{}
+	case 4:
+		op = &WithdrawVesting{}
 	case 5:
 		op = &LimitOrderCreate{}
 	case 18:
 		op = &CustomJSON{}
+	case 20:
+		op = &SetWithdrawVestingRoute{}
+	case 32:
+		op = &TransferToSavings{}
+	case 33:
+		op = &TransferFromSavings{}
+	case 34:
+		op = &CancelTransferFromSavings{}
 	default:
 		return nil, fmt.Errorf("unsupported operation ID: %d", opID)
 	}

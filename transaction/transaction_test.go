@@ -786,3 +786,145 @@ func TestLimitOrderCreateRoundTripAndWireBytes(t *testing.T) {
 		t.Fatalf("expected error for non-canonical fill_or_kill byte")
 	}
 }
+
+func TestCustodyAndSavingsOpsRoundTrip(t *testing.T) {
+	tx := NewTransaction(nil)
+	tx.RefBlockNum = 4321
+	tx.RefBlockPrefix = 987654321
+	tx.Expiration = time.Unix(1_800_000_000, 0).UTC()
+
+	tx.AppendOp(&TransferToVesting{
+		From:   "hotwallet",
+		To:     "coldvault",
+		Amount: "125.500 HIVE",
+	})
+	tx.AppendOp(&WithdrawVesting{
+		Account:       "coldvault",
+		VestingShares: "500000.123456 VESTS",
+	})
+	tx.AppendOp(&SetWithdrawVestingRoute{
+		FromAccount: "coldvault",
+		ToAccount:   "hotwallet",
+		Percent:     10000,
+		AutoVest:    false,
+	})
+	tx.AppendOp(&TransferToSavings{
+		From:   "hotwallet",
+		To:     "coldvault",
+		Amount: "250.750 HBD",
+		Memo:   "rebalance-in",
+	})
+	tx.AppendOp(&TransferFromSavings{
+		From:      "coldvault",
+		RequestID: 42,
+		To:        "hotwallet",
+		Amount:    "100.000 HBD",
+		Memo:      "tranche-1",
+	})
+	tx.AppendOp(&CancelTransferFromSavings{
+		From:      "coldvault",
+		RequestID: 42,
+	})
+
+	wire, err := tx.Bytes()
+	if err != nil {
+		t.Fatalf("tx.Bytes() failed: %v", err)
+	}
+	tx2, err := TransactionFromBytes(wire)
+	if err != nil {
+		t.Fatalf("TransactionFromBytes() failed: %v", err)
+	}
+	wire2, err := tx2.Bytes()
+	if err != nil {
+		t.Fatalf("tx2.Bytes() failed: %v", err)
+	}
+	if !bytes.Equal(wire, wire2) {
+		t.Fatalf("round-trip wire bytes mismatch")
+	}
+
+	dict := tx2.ToDict()
+	ops := dict["operations"].([]any)
+	if len(ops) != 6 {
+		t.Fatalf("expected 6 ops, got %d", len(ops))
+	}
+	wantNames := []string{
+		"transfer_to_vesting",
+		"withdraw_vesting",
+		"set_withdraw_vesting_route",
+		"transfer_to_savings",
+		"transfer_from_savings",
+		"cancel_transfer_from_savings",
+	}
+	for i, want := range wantNames {
+		entry := ops[i].([]any)
+		if entry[0] != want {
+			t.Fatalf("op[%d]: got %v, want %s", i, entry[0], want)
+		}
+	}
+	wvBody := ops[1].([]any)[1].(map[string]any)
+	if wvBody["vesting_shares"] != "500000.123456 VESTS" {
+		t.Fatalf("vesting_shares precision lost: got %v", wvBody["vesting_shares"])
+	}
+
+	// Non-canonical auto_vest boolean byte must be rejected.
+	route := &SetWithdrawVestingRoute{
+		FromAccount: "coldvault",
+		ToAccount:   "hotwallet",
+		Percent:     10000,
+		AutoVest:    true,
+	}
+	routeBytes, err := route.Bytes()
+	if err != nil {
+		t.Fatalf("route.Bytes() failed: %v", err)
+	}
+	routeBytes[len(routeBytes)-1] = 2
+	r := bytes.NewReader(routeBytes)
+	opID, _ := deserializeVarint(r)
+	if _, err := deserializeOp(opID, r); err == nil {
+		t.Fatalf("expected error for non-canonical auto_vest byte")
+	}
+}
+
+func TestSignWithChainIDAndDigest(t *testing.T) {
+	wif := "5J3mBbAH58CpQ3Y5RNJpUKPE62SQ5tfcvU2JpbnkeyhfsYB1Jcn"
+	pub, err := crypto.WIFToPublicKey(wif)
+	if err != nil {
+		t.Fatalf("WIFToPublicKey failed: %v", err)
+	}
+	customChainID := "18dcf0a285365fc58b71f18b3d3fec954aa0c141c44e4e5cb4cf777b9eab274e"
+
+	tx := NewTransaction(nil)
+	tx.RefBlockNum = 123
+	tx.RefBlockPrefix = 456789
+	tx.Expiration = time.Unix(1_800_000_000, 0).UTC()
+	tx.AppendOp(&Transfer{
+		From:   "alice",
+		To:     "bob",
+		Amount: "1.000 HIVE",
+		Memo:   "testnet",
+	})
+
+	if err := tx.SignWithChainID(wif, customChainID); err != nil {
+		t.Fatalf("SignWithChainID failed: %v", err)
+	}
+	digest, err := tx.Digest(customChainID)
+	if err != nil {
+		t.Fatalf("Digest failed: %v", err)
+	}
+	recovered, err := crypto.RecoverKeyFromSignature(tx.Signatures[0], digest[:])
+	if err != nil {
+		t.Fatalf("RecoverKeyFromSignature failed: %v", err)
+	}
+	if recovered != pub {
+		t.Fatalf("recovered %s, want %s", recovered, pub)
+	}
+
+	auth := &Authority{
+		WeightThreshold: 1,
+		KeyAuths:        map[string]uint16{pub: 1},
+	}
+	ok, err := tx.VerifyAuthority(auth, customChainID)
+	if err != nil || !ok {
+		t.Fatalf("VerifyAuthority failed: ok=%v err=%v", ok, err)
+	}
+}
