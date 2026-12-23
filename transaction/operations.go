@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sort"
+	"time"
 
 	"github.com/srbde/hive-anther/crypto"
 	"github.com/srbde/hive-anther/types"
@@ -706,4 +708,119 @@ func (au *AccountUpdate) Bytes() ([]byte, error) {
 // FromBytes deserializes AccountUpdate from binary bytes.
 func (au *AccountUpdate) FromBytes(r *bytes.Reader) error {
 	return fmt.Errorf("AccountUpdate deserialization not implemented")
+}
+
+// LimitOrderCreate represents a limit_order_create operation on the internal HIVE/HBD market (op id 5).
+type LimitOrderCreate struct {
+	Owner        string    `json:"owner"`
+	OrderID      uint32    `json:"orderid"`
+	AmountToSell string    `json:"amount_to_sell"` // e.g. "1.000 HIVE"
+	MinToReceive string    `json:"min_to_receive"` // e.g. "0.250 HBD"
+	FillOrKill   bool      `json:"fill_or_kill"`
+	Expiration   time.Time `json:"expiration"`
+}
+
+// ToDict returns the JSON representation of LimitOrderCreate.
+func (lo *LimitOrderCreate) ToDict() (string, map[string]any) {
+	return "limit_order_create", map[string]any{
+		"owner":          lo.Owner,
+		"orderid":        lo.OrderID,
+		"amount_to_sell": lo.AmountToSell,
+		"min_to_receive": lo.MinToReceive,
+		"fill_or_kill":   lo.FillOrKill,
+		"expiration":     lo.Expiration.UTC().Format("2006-01-02T15:04:05"),
+	}
+}
+
+// Bytes returns the binary wire serialization of LimitOrderCreate.
+func (lo *LimitOrderCreate) Bytes() ([]byte, error) {
+	var buf bytes.Buffer
+	var varintBuf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(varintBuf[:], 5) // ID 5
+	buf.Write(varintBuf[:n])
+
+	if err := serializeString(&buf, lo.Owner); err != nil {
+		return nil, err
+	}
+	if err := binary.Write(&buf, binary.LittleEndian, lo.OrderID); err != nil {
+		return nil, err
+	}
+
+	sellAmt, err := types.ParseAmount(lo.AmountToSell)
+	if err != nil {
+		return nil, err
+	}
+	sellBytes, err := sellAmt.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(sellBytes)
+
+	recvAmt, err := types.ParseAmount(lo.MinToReceive)
+	if err != nil {
+		return nil, err
+	}
+	recvBytes, err := recvAmt.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(recvBytes)
+
+	if lo.FillOrKill {
+		buf.WriteByte(1)
+	} else {
+		buf.WriteByte(0)
+	}
+
+	expUnix := lo.Expiration.Unix()
+	if expUnix < 0 || expUnix > math.MaxUint32 {
+		return nil, fmt.Errorf("order expiration outside uint32 range: %d", expUnix)
+	}
+	if err := binary.Write(&buf, binary.LittleEndian, uint32(expUnix)); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+// FromBytes deserializes LimitOrderCreate from binary bytes (after op ID has been read).
+func (lo *LimitOrderCreate) FromBytes(r *bytes.Reader) error {
+	var err error
+	if lo.Owner, err = deserializeString(r); err != nil {
+		return err
+	}
+	if err = binary.Read(r, binary.LittleEndian, &lo.OrderID); err != nil {
+		return fmt.Errorf("reading orderid: %w", err)
+	}
+	sellAmt, err := types.AmountFromBytes(r)
+	if err != nil {
+		return fmt.Errorf("reading amount_to_sell: %w", err)
+	}
+	lo.AmountToSell = sellAmt.String()
+
+	recvAmt, err := types.AmountFromBytes(r)
+	if err != nil {
+		return fmt.Errorf("reading min_to_receive: %w", err)
+	}
+	lo.MinToReceive = recvAmt.String()
+
+	fok, err := r.ReadByte()
+	if err != nil {
+		return fmt.Errorf("reading fill_or_kill: %w", err)
+	}
+	switch fok {
+	case 0:
+		lo.FillOrKill = false
+	case 1:
+		lo.FillOrKill = true
+	default:
+		return fmt.Errorf("invalid fill_or_kill boolean byte: %d", fok)
+	}
+
+	var exp uint32
+	if err = binary.Read(r, binary.LittleEndian, &exp); err != nil {
+		return fmt.Errorf("reading expiration: %w", err)
+	}
+	lo.Expiration = time.Unix(int64(exp), 0).UTC()
+	return nil
 }
