@@ -23,11 +23,12 @@ type RPCClient interface {
 
 // OperationNames maps operation names to their numeric IDs
 var OperationNames = map[string]int{
-	"vote":            0,
-	"comment":         1,
-	"transfer":        2,
-	"comment_options": 19,
-	"custom_json":     18,
+	"vote":               0,
+	"comment":            1,
+	"transfer":           2,
+	"limit_order_create": 5,
+	"comment_options":    19,
+	"custom_json":        18,
 }
 
 // Transaction represents a Hive transaction.
@@ -173,6 +174,11 @@ func (tx *Transaction) Broadcast() (any, error) {
 		"id":     txID,
 		"result": resp,
 	}, nil
+}
+
+// ToDict converts the transaction to its JSON-RPC dictionary representation.
+func (tx *Transaction) ToDict() map[string]any {
+	return tx.toDict()
 }
 
 // toDict converts the transaction to a dictionary.
@@ -504,6 +510,8 @@ func deserializeOp(opID uint64, r *bytes.Reader) (Operation, error) {
 		op = &Comment{}
 	case 2:
 		op = &Transfer{}
+	case 5:
+		op = &LimitOrderCreate{}
 	case 18:
 		op = &CustomJSON{}
 	default:

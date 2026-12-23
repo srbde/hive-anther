@@ -3,6 +3,7 @@ package transaction
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -700,5 +701,88 @@ func TestTransferRoundtrip(t *testing.T) {
 	entry := ops[0].([]any)
 	if entry[0] != "transfer" {
 		t.Fatalf("op name: got %v, want transfer", entry[0])
+	}
+}
+
+func TestLimitOrderCreateRoundTripAndWireBytes(t *testing.T) {
+	op := &LimitOrderCreate{
+		Owner:        "alice",
+		OrderID:      0x01020304,
+		AmountToSell: "1.234 HIVE",
+		MinToReceive: "0.500 HBD",
+		FillOrKill:   true,
+		Expiration:   time.Unix(1_800_000_000, 0).UTC(),
+	}
+
+	got, err := op.Bytes()
+	if err != nil {
+		t.Fatalf("Bytes() failed: %v", err)
+	}
+
+	// op id 5, "alice", orderid LE, legacy STEEM/SBD wire symbols, fill_or_kill, expiration LE
+	var want bytes.Buffer
+	want.Write([]byte{5, 5})
+	want.WriteString("alice")
+	want.Write([]byte{4, 3, 2, 1})
+	_ = binary.Write(&want, binary.LittleEndian, int64(1234))
+	want.WriteByte(3)
+	want.Write([]byte("STEEM\x00\x00"))
+	_ = binary.Write(&want, binary.LittleEndian, int64(500))
+	want.WriteByte(3)
+	want.Write([]byte("SBD\x00\x00\x00\x00"))
+	want.WriteByte(1)
+	_ = binary.Write(&want, binary.LittleEndian, uint32(1_800_000_000))
+
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Fatalf("wire bytes mismatch:\ngot:  %x\nwant: %x", got, want.Bytes())
+	}
+
+	// Round-trip through TransactionFromBytes
+	tx := NewTransaction(nil)
+	tx.RefBlockNum = 10
+	tx.RefBlockPrefix = 20
+	tx.Expiration = time.Unix(1_800_000_000, 0).UTC()
+	tx.AppendOp(op)
+
+	txBytes, err := tx.Bytes()
+	if err != nil {
+		t.Fatalf("tx.Bytes() failed: %v", err)
+	}
+	tx2, err := TransactionFromBytes(txBytes)
+	if err != nil {
+		t.Fatalf("TransactionFromBytes() failed: %v", err)
+	}
+	if len(tx2.Operations) != 1 {
+		t.Fatalf("expected 1 op, got %d", len(tx2.Operations))
+	}
+	back, ok := tx2.Operations[0].(*LimitOrderCreate)
+	if !ok {
+		t.Fatalf("expected *LimitOrderCreate, got %T", tx2.Operations[0])
+	}
+	backBytes, err := back.Bytes()
+	if err != nil {
+		t.Fatalf("back.Bytes() failed: %v", err)
+	}
+	if !bytes.Equal(backBytes, got) {
+		t.Fatalf("round-trip bytes mismatch")
+	}
+	name, body := back.ToDict()
+	if name != "limit_order_create" {
+		t.Fatalf("op name: got %q, want limit_order_create", name)
+	}
+	if body["expiration"] != "2027-01-15T08:00:00" {
+		t.Fatalf("expiration: got %v, want 2027-01-15T08:00:00", body["expiration"])
+	}
+
+	// Non-canonical fill_or_kill byte must be rejected.
+	bad := append([]byte(nil), got...)
+	bad[len(bad)-5] = 2
+	r := bytes.NewReader(bad)
+	opID, err := deserializeVarint(r)
+	if err != nil {
+		t.Fatalf("deserializeVarint failed: %v", err)
+	}
+	if _, err := deserializeOp(opID, r); err == nil {
+		t.Fatalf("expected error for non-canonical fill_or_kill byte")
 	}
 }

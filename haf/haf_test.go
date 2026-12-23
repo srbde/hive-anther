@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,5 +137,51 @@ func TestRequestHTTPError(t *testing.T) {
 
 	if _, err := client.request("test"); err == nil || err.Error() != fmt.Sprintf("haf request failed (%d): boom", http.StatusTeapot) {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRequestDoesNotFollowRedirects(t *testing.T) {
+	var targetHits int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&targetHits, 1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"reputation": 1})
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	client, err := NewClient(redirector.URL, 2*time.Second)
+	if err != nil {
+		t.Fatalf("failed to create haf client: %v", err)
+	}
+	if _, err := client.request("test"); err == nil {
+		t.Fatalf("expected error on redirect response")
+	}
+	if atomic.LoadInt64(&targetHits) != 0 {
+		t.Fatalf("redirect target was contacted %d time(s)", targetHits)
+	}
+}
+
+func TestRequestRejectsOversizedResponse(t *testing.T) {
+	big := strings.Repeat("x", 4096)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": big})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, 2*time.Second)
+	if err != nil {
+		t.Fatalf("failed to create haf client: %v", err)
+	}
+	client.MaxResponseBytes = 512
+	_, err = client.request("test")
+	if err == nil {
+		t.Fatalf("expected error for oversized response")
+	}
+	if !strings.Contains(err.Error(), "cap") {
+		t.Fatalf("expected cap error, got: %v", err)
 	}
 }

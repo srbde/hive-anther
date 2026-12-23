@@ -3,10 +3,10 @@ package crypto
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -21,6 +21,101 @@ func SignTransactionBytes(txBytes []byte, wif string) (string, error) {
 	return SignTransactionBytesWithChainID(txBytes, wif, HiveChainID)
 }
 
+const maxCanonicalSignAttempts = 10_000
+
+// IsCanonicalSignature reports whether a 65-byte compact secp256k1 signature
+// satisfies Graphene/Hive's canonical signature rule: both r and s must have
+// their top bit clear and no redundant leading zero byte. Hive nodes reject
+// signatures that violate this rule.
+func IsCanonicalSignature(sig []byte) bool {
+	if len(sig) != 65 {
+		return false
+	}
+	return (sig[1]&0x80) == 0 &&
+		!(sig[1] == 0 && (sig[2]&0x80) == 0) &&
+		(sig[33]&0x80) == 0 &&
+		!(sig[33] == 0 && (sig[34]&0x80) == 0)
+}
+
+// signDigestCanonical signs a 32-byte digest with a WIF private key, retrying
+// with extra RFC6979 nonce data until the signature satisfies Hive's canonical rule.
+func signDigestCanonical(digest [32]byte, wif string) (string, error) {
+	privKeyBytes, err := DecodeWIF(wif)
+	if err != nil {
+		return "", err
+	}
+
+	var privKeyScalar secp256k1.ModNScalar
+	if overflow := privKeyScalar.SetByteSlice(privKeyBytes); overflow || privKeyScalar.IsZero() {
+		return "", errors.New("invalid private key scalar")
+	}
+	defer privKeyScalar.Zero()
+
+	var e secp256k1.ModNScalar
+	e.SetByteSlice(digest[:])
+
+	var R secp256k1.JacobianPoint
+	var r, s, kInv secp256k1.ModNScalar
+	var rBytes [32]byte
+	var sig [65]byte
+
+	for counter := uint32(0); counter < maxCanonicalSignAttempts; counter++ {
+		var k *secp256k1.ModNScalar
+		if counter == 0 {
+			k = secp256k1.NonceRFC6979(privKeyBytes, digest[:], nil, nil, 0)
+		} else {
+			var extra [32]byte
+			binary.LittleEndian.PutUint32(extra[:4], counter)
+			k = secp256k1.NonceRFC6979(privKeyBytes, digest[:], extra[:], nil, 0)
+		}
+		if k.IsZero() {
+			continue
+		}
+
+		secp256k1.ScalarBaseMultNonConst(k, &R)
+		R.ToAffine()
+
+		R.X.PutBytes(&rBytes)
+		overflow := r.SetBytes(&rBytes)
+		if r.IsZero() {
+			k.Zero()
+			continue
+		}
+
+		recID := byte(0)
+		if R.Y.IsOdd() {
+			recID |= 1
+		}
+		if overflow != 0 {
+			recID |= 2
+		}
+
+		s.Mul2(&r, &privKeyScalar).Add(&e)
+		kInv.InverseValNonConst(k)
+		s.Mul(&kInv)
+		k.Zero()
+		kInv.Zero()
+		if s.IsZero() {
+			continue
+		}
+
+		if s.IsOverHalfOrder() {
+			s.Negate()
+			recID ^= 1
+		}
+
+		sig[0] = 27 + 4 + recID
+		r.PutBytes((*[32]byte)(sig[1:33]))
+		s.PutBytes((*[32]byte)(sig[33:65]))
+
+		if IsCanonicalSignature(sig[:]) {
+			return hex.EncodeToString(sig[:]), nil
+		}
+	}
+
+	return "", fmt.Errorf("failed to find a canonical signature within %d attempts", maxCanonicalSignAttempts)
+}
+
 // SignTransactionBytesWithChainID signs transaction bytes with a private WIF key and a custom chain ID.
 func SignTransactionBytesWithChainID(txBytes []byte, wif string, chainID string) (string, error) {
 	chainIDBytes, err := hex.DecodeString(chainID)
@@ -31,44 +126,7 @@ func SignTransactionBytesWithChainID(txBytes []byte, wif string, chainID string)
 	message := append(chainIDBytes, txBytes...)
 	digest := sha256.Sum256(message)
 
-	N := new(big.Int)
-	N.SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
-	e := new(big.Int).SetBytes(digest[:])
-	e.Mod(e, N)
-
-	privKeyBytes, err := DecodeWIF(wif)
-	if err != nil {
-		return "", err
-	}
-
-	privKeySEC := secp256k1.PrivKeyFromBytes(privKeyBytes)
-
-	compactSig := ecdsa.SignCompact(privKeySEC, digest[:], true)
-
-	recoveryByte := compactSig[0]
-	rBytes := compactSig[1:33]
-	sBytes := compactSig[33:65]
-
-	recoveryID := int(recoveryByte) - 31
-
-	s := new(big.Int).SetBytes(sBytes)
-	nDiv2 := new(big.Int)
-	nDiv2.SetString("7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0", 16)
-
-	if s.Cmp(nDiv2) > 0 {
-		s = new(big.Int).Sub(N, s)
-		sBytes = s.Bytes()
-		if len(sBytes) < 32 {
-			sBytes = append(make([]byte, 32-len(sBytes)), sBytes...)
-		}
-
-		recoveryID = recoveryID ^ 1
-	}
-
-	canonical := append(rBytes, sBytes...)
-	finalSig := append([]byte{byte(27 + 4 + recoveryID)}, canonical...)
-
-	return hex.EncodeToString(finalSig), nil
+	return signDigestCanonical(digest, wif)
 }
 
 // SignTransactionHex signs a transaction hex string for the Hive blockchain using the
@@ -102,47 +160,9 @@ func SignTransactionHexWithChainID(txHex string, wif string, chainID string) (st
 	}
 
 	message := append(chainIDBytes, txHexBytes...)
-
 	digest := sha256.Sum256(message)
 
-	N := new(big.Int)
-	N.SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
-	e := new(big.Int).SetBytes(digest[:])
-	e.Mod(e, N)
-
-	privKeyBytes, err := DecodeWIF(wif)
-	if err != nil {
-		return "", err
-	}
-
-	privKeySEC := secp256k1.PrivKeyFromBytes(privKeyBytes)
-
-	compactSig := ecdsa.SignCompact(privKeySEC, digest[:], true)
-
-	recoveryByte := compactSig[0]
-	rBytes := compactSig[1:33]
-	sBytes := compactSig[33:65]
-
-	recoveryID := int(recoveryByte) - 31
-
-	s := new(big.Int).SetBytes(sBytes)
-	nDiv2 := new(big.Int)
-	nDiv2.SetString("7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0", 16)
-
-	if s.Cmp(nDiv2) > 0 {
-		s = new(big.Int).Sub(N, s)
-		sBytes = s.Bytes()
-		if len(sBytes) < 32 {
-			sBytes = append(make([]byte, 32-len(sBytes)), sBytes...)
-		}
-
-		recoveryID = recoveryID ^ 1
-	}
-
-	canonical := append(rBytes, sBytes...)
-	finalSig := append([]byte{byte(27 + 4 + recoveryID)}, canonical...)
-
-	return hex.EncodeToString(finalSig), nil
+	return signDigestCanonical(digest, wif)
 }
 
 // RecoverKeyFromSignature recovers the Hive public key string from a 65-byte hex-encoded signature
