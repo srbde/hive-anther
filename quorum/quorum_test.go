@@ -255,3 +255,75 @@ func TestFirstWaveDoesNotHitCooledNodesWhenReadyNodesSuffice(t *testing.T) {
 		t.Fatalf("cooled node was queried during FirstWave (hits=%d)", badHits.Load())
 	}
 }
+
+func TestCallNodeAsksOnlyThatNode(t *testing.T) {
+	ctx := context.Background()
+	a, hitsA := mockNode(t, 200, okJSON("from-a"))
+	b, hitsB := mockNode(t, 200, okJSON("from-b"))
+	c, _ := NewClient([]string{a.URL, b.URL}, Options{Quorum: 2, Timeout: 2 * time.Second})
+
+	v, err := CallNode[string](ctx, c, 1, "m", nil)
+	if err != nil || v != "from-b" {
+		t.Fatalf("got (%q, %v), want (from-b, nil)", v, err)
+	}
+	if hitsA.Load() != 0 || hitsB.Load() != 1 {
+		t.Fatalf("expected hits a=0 b=1, got a=%d b=%d", hitsA.Load(), hitsB.Load())
+	}
+}
+
+func TestCallNodeClassifiesFailuresAndFeedsCooldown(t *testing.T) {
+	ctx := context.Background()
+	bad, badHits := mockNode(t, 500, "")
+	good, _ := mockNode(t, 200, okJSON(1))
+	c, _ := NewClient([]string{bad.URL, good.URL}, Options{Quorum: 1, Timeout: 2 * time.Second})
+
+	_, err := CallNode[int](ctx, c, 0, "m", nil)
+	var nf *NodeFailure
+	if !errors.As(err, &nf) || nf.Node != 0 || nf.Kind != FailureHTTP {
+		t.Fatalf("expected *NodeFailure(node=0, FailureHTTP), got %v", err)
+	}
+	if badHits.Load() != 1 {
+		t.Fatalf("expected 1 hit on bad node, got %d", badHits.Load())
+	}
+
+	c.Prefer(0)
+	got := Collect(ctx, c, "m", nil, CollectOptions{}, func(v int) (int, error) { return v, nil }, func(a []Answer[int]) bool {
+		return len(a) > 0
+	})
+	if len(got.Answers) != 1 || got.Answers[0].Node != 1 {
+		t.Fatalf("expected answer from node 1, got %+v", got.Answers)
+	}
+	if badHits.Load() != 1 {
+		t.Fatalf("cooled node was queried again (hits=%d)", badHits.Load())
+	}
+}
+
+func TestCallNodePayloadNoCooldownAndBadIndex(t *testing.T) {
+	ctx := context.Background()
+	huge, hugeHits := mockNode(t, 200, okJSON(strings.Repeat("x", 4096)))
+	good, _ := mockNode(t, 200, okJSON("ok"))
+	c, _ := NewClient([]string{huge.URL, good.URL}, Options{
+		Quorum:           1,
+		MaxResponseBytes: 512,
+		Timeout:          2 * time.Second,
+	})
+
+	_, err := CallNode[string](ctx, c, 0, "m", nil)
+	var nf *NodeFailure
+	if !errors.As(err, &nf) || nf.Kind != FailurePayload {
+		t.Fatalf("expected FailurePayload, got %v", err)
+	}
+	// Payload failure sets no cooldown, so Collect still tries node 0 first.
+	c.Prefer(0)
+	got := Collect(ctx, c, "m", nil, CollectOptions{}, func(v string) (string, error) { return v, nil }, func(a []Answer[string]) bool {
+		return len(a) > 0
+	})
+	if hugeHits.Load() != 2 || len(got.Answers) != 1 || got.Answers[0].Node != 1 {
+		t.Fatalf("expected hugeHits=2 and answer from node 1, got hits=%d answers=%+v", hugeHits.Load(), got.Answers)
+	}
+
+	_, err = CallNode[string](ctx, c, 7, "m", nil)
+	if !errors.As(err, &nf) || nf.Kind != FailureRPC || !strings.Contains(nf.Message, "no node with index 7") {
+		t.Fatalf("expected out-of-range NodeFailure, got %v", err)
+	}
+}

@@ -45,13 +45,20 @@ const (
 	FailureRejected
 )
 
-// NodeFailure records a single failed node query during a Collect round.
+// NodeFailure records a single failed node query during a Collect round or CallNode call.
 type NodeFailure struct {
 	// Node is the index into Client.Nodes().
 	Node    int
 	URL     string
 	Kind    FailureKind
 	Message string
+}
+
+func (f *NodeFailure) Error() string {
+	if f.URL == "" {
+		return fmt.Sprintf("node %d: %s", f.Node, f.Message)
+	}
+	return fmt.Sprintf("%s: %s", f.URL, f.Message)
 }
 
 // Answer pairs a decoded value with the node index that returned it.
@@ -443,6 +450,56 @@ func Collect[R, T any](
 		}
 	}
 	return out
+}
+
+// CallNode queries one specific node (an index into c.Nodes()) and decodes its JSON-RPC result.
+//
+// For reads that must stay on one node — such as a history query that has to be at least as
+// recent as a head block the same node just reported, or confirming a claimed block against the
+// node claiming it. Uses the same size cap, redirect policy, failure classification, and
+// cooldown bookkeeping as Collect (success clears cooldown, Payload sets none, RateLimited and
+// other errors deprioritize the node for later Collect rounds).
+//
+// Returned errors are of concrete type *NodeFailure.
+func CallNode[R any](ctx context.Context, c *Client, node int, method string, params any) (R, error) {
+	var zero R
+	if node < 0 || node >= len(c.nodes) {
+		return zero, &NodeFailure{
+			Node:    node,
+			Kind:    FailureRPC,
+			Message: fmt.Sprintf("no node with index %d (%d configured)", node, len(c.nodes)),
+		}
+	}
+	if params == nil {
+		params = []any{}
+	}
+	payloadBytes, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  method,
+		"params":  params,
+	})
+
+	url := c.nodes[node]
+	res := callEndpoint[R](ctx, c, url, payloadBytes)
+	if res.ok {
+		c.cooldownUntilMs[node].Store(0)
+		return res.value, nil
+	}
+
+	switch res.kind {
+	case FailurePayload:
+	case FailureRateLimited:
+		c.setCooldown(node, c.rateLimitCooldown)
+	default:
+		c.setCooldown(node, c.errorCooldown)
+	}
+	return zero, &NodeFailure{
+		Node:    node,
+		URL:     url,
+		Kind:    res.kind,
+		Message: res.message,
+	}
 }
 
 // CallQuorum performs the simplest quorum read for comparable types: Quorum() distinct
