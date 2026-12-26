@@ -311,19 +311,29 @@ func AmountFromBytes(r *bytes.Reader) (*Amount, error) {
 	if err := binary.Read(r, binary.LittleEndian, &precision); err != nil {
 		return nil, fmt.Errorf("reading precision: %w", err)
 	}
-	if precision > 18 {
-		return nil, fmt.Errorf("invalid asset precision: %d", precision)
-	}
 
 	symbolBuf := make([]byte, 7)
 	if n, err := r.Read(symbolBuf); err != nil || n != 7 {
 		return nil, fmt.Errorf("reading symbol: unexpected end")
 	}
 
-	wireSymbol := strings.TrimRight(string(symbolBuf), "\x00")
-	displaySymbol := wireSymbol
-	if alias, ok := DisplaySymbolAliases[wireSymbol]; ok {
-		displaySymbol = alias
+	var displaySymbol string
+	var expectedPrecision uint8
+	switch string(symbolBuf) {
+	case "STEEM\x00\x00":
+		displaySymbol = "HIVE"
+		expectedPrecision = 3
+	case "SBD\x00\x00\x00\x00":
+		displaySymbol = "HBD"
+		expectedPrecision = 3
+	case "VESTS\x00\x00":
+		displaySymbol = "VESTS"
+		expectedPrecision = 6
+	default:
+		return nil, fmt.Errorf("invalid wire asset symbol bytes: %x", symbolBuf)
+	}
+	if precision != expectedPrecision {
+		return nil, fmt.Errorf("invalid asset precision %d for %s (expected %d)", precision, displaySymbol, expectedPrecision)
 	}
 
 	value := float64(satoshis) / math.Pow(10, float64(precision))

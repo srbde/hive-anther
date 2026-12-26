@@ -487,7 +487,7 @@ func serializeStringArray(buf *bytes.Buffer, arr []string) error {
 	return nil
 }
 
-// deserializeVarint reads a LEB128 varint from the reader.
+// deserializeVarint reads a canonical LEB128 varint from the reader.
 func deserializeVarint(r *bytes.Reader) (uint64, error) {
 	var result uint64
 	var shift uint
@@ -495,6 +495,12 @@ func deserializeVarint(r *bytes.Reader) (uint64, error) {
 		b, err := r.ReadByte()
 		if err != nil {
 			return 0, fmt.Errorf("reading varint: %w", err)
+		}
+		if shift == 63 && b > 1 {
+			return 0, fmt.Errorf("varint overflow")
+		}
+		if shift > 0 && b == 0 {
+			return 0, fmt.Errorf("non-minimal varint encoding")
 		}
 		result |= uint64(b&0x7f) << shift
 		if b&0x80 == 0 {
@@ -514,8 +520,14 @@ func deserializeString(r *bytes.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if length > uint64(r.Len()) {
+		return "", fmt.Errorf("string length %d exceeds remaining %d bytes", length, r.Len())
+	}
+	if length == 0 {
+		return "", nil
+	}
 	buf := make([]byte, length)
-	if _, err := r.Read(buf); err != nil {
+	if n, err := r.Read(buf); err != nil || uint64(n) != length {
 		return "", fmt.Errorf("reading string: %w", err)
 	}
 	return string(buf), nil
@@ -526,6 +538,9 @@ func deserializeStringArray(r *bytes.Reader) ([]string, error) {
 	length, err := deserializeVarint(r)
 	if err != nil {
 		return nil, err
+	}
+	if length > uint64(r.Len()) {
+		return nil, fmt.Errorf("string array length %d exceeds remaining %d bytes", length, r.Len())
 	}
 	result := make([]string, length)
 	for i := range length {
@@ -597,6 +612,9 @@ func TransactionFromBytes(data []byte) (*Transaction, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading ops count: %w", err)
 	}
+	if opsCount > uint64(r.Len()) {
+		return nil, fmt.Errorf("operations count %d exceeds remaining %d bytes", opsCount, r.Len())
+	}
 
 	operations := make([]Operation, opsCount)
 	for i := range opsCount {
@@ -611,8 +629,17 @@ func TransactionFromBytes(data []byte) (*Transaction, error) {
 		operations[i] = op
 	}
 
-	// Read extensions count (usually 0)
-	_, _ = deserializeVarint(r)
+	// Read extensions count (must be 0; non-zero extensions are unsupported)
+	extCount, err := deserializeVarint(r)
+	if err != nil {
+		return nil, fmt.Errorf("reading extensions count: %w", err)
+	}
+	if extCount != 0 {
+		return nil, fmt.Errorf("unsupported transaction extensions count: %d", extCount)
+	}
+	if r.Len() != 0 {
+		return nil, fmt.Errorf("unexpected trailing bytes in transaction: %d remaining", r.Len())
+	}
 
 	return &Transaction{
 		RefBlockNum:    refBlockNum,
