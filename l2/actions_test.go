@@ -1,0 +1,128 @@
+package l2
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func packer(t *testing.T) *Client {
+	t.Helper()
+	c, err := New([]string{"https://node.example"}, "test-chain", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestPackOneActionIsAnObject(t *testing.T) {
+	ops, err := packer(t).Pack("game", TransferTokens("null", "ABC", "1.5", "burn:<x>&"))
+	if err != nil || len(ops) != 1 {
+		t.Fatal(ops, err)
+	}
+	cj := ops[0].CustomJSON
+	const want = `{"contractName":"tokens","contractAction":"transfer","contractPayload":{"memo":"burn:<x>&","quantity":"1.5","symbol":"ABC","to":"null"}}`
+	if cj.ID != "ssc-test-chain" || cj.JSON != want || cj.RequiredAuths[0] != "game" || cj.RequiredPostingAuths != nil {
+		t.Errorf("got %+v", cj)
+	}
+}
+
+func TestPackSplitsAtTheByteLimit(t *testing.T) {
+	actions := make([]Action, 300)
+	for i := range actions {
+		actions[i] = IssueTokens(fmt.Sprintf("player%d", i), "PROPOLIS", "1234.56789012")
+	}
+	ops, err := packer(t).Pack("game", actions...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for i, op := range ops {
+		var got []Action
+		if err := json.Unmarshal([]byte(op.CustomJSON.JSON), &got); err != nil {
+			t.Fatal(err)
+		}
+		size := len(op.CustomJSON.JSON)
+		// Every operation but the last is full: one more action would not have fit.
+		if size > MaxJSONBytes || (i < len(ops)-1 && size < MaxJSONBytes-150) {
+			t.Errorf("op %d is %d bytes", i, size)
+		}
+		if len(got) != op.Actions {
+			t.Errorf("op %d says %d actions, has %d", i, op.Actions, len(got))
+		}
+		total += op.Actions
+	}
+	ids := ActionIDs("ab", ops)
+	if total != 300 || len(ids) != 300 || ids[0] != "ab-0-0" {
+		t.Errorf("%d actions, %d ids, first %s", total, len(ids), ids[0])
+	}
+}
+
+func TestPackExactFit(t *testing.T) {
+	c := packer(t)
+	base, err := c.Pack("game", TransferTokens("a", "ABC", "1", "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := len(base[0].CustomJSON.JSON) - 1 // without the memo
+	// Two actions filling the limit exactly: two bodies, two brackets, one comma.
+	memo := func(n int) Action { return TransferTokens("a", "ABC", "1", strings.Repeat("x", n)) }
+	first := 4000
+	second := MaxJSONBytes - 3 - 2*one - first
+	for extra, want := range []int{1, 2} {
+		ops, err := c.Pack("game", memo(first), memo(second+extra))
+		if err != nil || len(ops) != want {
+			t.Errorf("extra %d: %d ops, %v", extra, len(ops), err)
+		}
+	}
+}
+
+func TestPackRejects(t *testing.T) {
+	c := packer(t)
+	for name, a := range map[string]Action{
+		"too big":        TransferTokens("a", "ABC", "1", strings.Repeat("x", MaxJSONBytes)),
+		"no payload":     {"tokens", "transfer", nil},
+		"not an object":  {"tokens", "transfer", []int{1}},
+		"no action name": {"tokens", "", map[string]any{}},
+	} {
+		if _, err := c.Pack("game", a); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestMoved(t *testing.T) {
+	var logs Logs
+	// A resource fee ahead of the real movement, and a padded issue.
+	raw := `{"events":[
+		{"contract":"tokens","event":"transfer","data":{"from":"game","to":"fees","symbol":"BEE","quantity":"0.001"}},
+		{"contract":"tokens","event":"transferFromContract","data":{"from":"tokens","to":"alice","symbol":"PROPOLIS","quantity":"5.00000000"}}]}`
+	if err := json.Unmarshal([]byte(raw), &logs); err != nil {
+		t.Fatal(err)
+	}
+	if !logs.Moved("tokens", "alice", "PROPOLIS", "5") {
+		t.Error("padded issue not matched")
+	}
+	if logs.Moved("game", "alice", "BEE", "0.001") || logs.Moved("tokens", "alice", "PROPOLIS", "5.00000001") {
+		t.Error("matched the wrong movement")
+	}
+}
+
+func TestIssue(t *testing.T) {
+	if _, err := IssueNFTs(make([]NFTInstance, MaxIssue+1), nil); err == nil {
+		t.Error("accepted 11 instances")
+	}
+	a, err := IssueNFTs([]NFTInstance{{Symbol: "CARD", To: "alice", FeeSymbol: "BEE"}}, map[string]any{"order": "ab", "instances": "no"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := encode(a.ContractPayload); string(got) != `{"instances":[{"symbol":"CARD","to":"alice","feeSymbol":"BEE"}],"order":"ab"}` {
+		t.Errorf("payload %s", got)
+	}
+	logs := Logs{Events: []Event{{"nft", "issue", json.RawMessage(`{"id":7,"symbol":"CARD","to":"alice","properties":{"name":"n"}}`)}}}
+	issued, err := logs.IssuedNFTs()
+	if err != nil || len(issued) != 1 || issued[0].ID != 7 {
+		t.Errorf("got %+v, %v", issued, err)
+	}
+}
