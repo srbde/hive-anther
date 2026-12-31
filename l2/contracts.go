@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 )
 
@@ -49,17 +50,38 @@ func IssueNFTs(instances []NFTInstance, extra map[string]any) (Action, error) {
 	return Action{"nft", "issueMultiple", p}, nil
 }
 
-// TransferNFTs moves instances of one NFT. Ids the sender does not own are skipped
-// without an error, so check the events.
-func TransferNFTs(to, symbol string, ids []uint64) Action {
-	text := make([]string, len(ids))
-	for i, id := range ids {
-		text[i] = strconv.FormatUint(id, 10)
+// MintNFTs splits any number of instances into issueMultiple actions, each carrying extra.
+// Pack puts them together: 50 small instances fit in one operation.
+func MintNFTs(instances []NFTInstance, extra map[string]any) ([]Action, error) {
+	var actions []Action
+	for chunk := range slices.Chunk(instances, MaxIssue) {
+		a, err := IssueNFTs(chunk, extra)
+		if err != nil {
+			return nil, err
+		}
+		actions = append(actions, a)
 	}
-	return Action{"nft", "transfer", map[string]any{
-		"to":   to,
-		"nfts": []any{map[string]any{"symbol": symbol, "ids": text}},
-	}}
+	return actions, nil
+}
+
+// MaxTransfer is the most NFT instances one transfer action can move.
+const MaxTransfer = 50
+
+// TransferNFTs moves instances of one NFT, MaxTransfer to an action. Ids the sender does
+// not own are skipped without an error, so check the events.
+func TransferNFTs(to, symbol string, ids []uint64) []Action {
+	var actions []Action
+	for chunk := range slices.Chunk(ids, MaxTransfer) {
+		text := make([]string, len(chunk)) // the contract rejects numeric ids
+		for i, id := range chunk {
+			text[i] = strconv.FormatUint(id, 10)
+		}
+		actions = append(actions, Action{"nft", "transfer", map[string]any{
+			"to":   to,
+			"nfts": []any{map[string]any{"symbol": symbol, "ids": text}},
+		}})
+	}
+	return actions
 }
 
 // Moved reports whether the logs show this token movement, by transfer or by issue (which
