@@ -34,7 +34,10 @@ func Sign(api transaction.RPCClient, hiveChainID, wif string, ops []Operation) (
 		hiveChainID = cryptoutil.HiveChainID
 	}
 	tx := transaction.NewTransaction(api)
-	for _, op := range ops {
+	for i, op := range ops {
+		if op.CustomJSON == nil {
+			return nil, fmt.Errorf("l2: operation %d has nil CustomJSON", i)
+		}
 		tx.AppendOp(op.CustomJSON)
 	}
 	if err := tx.SignWithChainID(wif, hiveChainID); err != nil {
