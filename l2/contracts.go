@@ -26,10 +26,14 @@ func IssueTokens(to, symbol, quantity string) Action {
 
 // NFTInstance describes one NFT to issue.
 type NFTInstance struct {
-	Symbol     string         `json:"symbol"`
-	To         string         `json:"to"`
-	FeeSymbol  string         `json:"feeSymbol"`
-	Properties map[string]any `json:"properties,omitempty"`
+	Symbol    string `json:"symbol"`
+	To        string `json:"to"`
+	FeeSymbol string `json:"feeSymbol"`
+	// LockTokens are taken from the issuer and held inside the NFT until it is burned,
+	// which pays them to whoever owns it then. Symbol to quantity, at most 10 symbols.
+	// Tokens can only be locked at issue.
+	LockTokens map[string]string `json:"lockTokens,omitempty"`
+	Properties map[string]any    `json:"properties,omitempty"`
 }
 
 // MaxIssue is the most instances one issueMultiple action can create.
@@ -72,14 +76,58 @@ const MaxTransfer = 50
 func TransferNFTs(to, symbol string, ids []uint64) []Action {
 	var actions []Action
 	for chunk := range slices.Chunk(ids, MaxTransfer) {
-		text := make([]string, len(chunk)) // the contract rejects numeric ids
-		for i, id := range chunk {
-			text[i] = strconv.FormatUint(id, 10)
-		}
 		actions = append(actions, Action{"nft", "transfer", map[string]any{
 			"to":   to,
-			"nfts": []any{map[string]any{"symbol": symbol, "ids": text}},
+			"nfts": idList(symbol, chunk),
 		}})
+	}
+	return actions
+}
+
+// MaxBurn is the most NFT instances one burn action can destroy.
+const MaxBurn = 50
+
+// BurnNFTs destroys instances of one NFT, MaxBurn to an action, releasing what is locked
+// in them to the sender. Ids the sender does not own, including listed ones, are skipped
+// without an error, so check the events. Each burn emits "nft" "burn", with the id as a
+// string, and a "tokens" "transferFromContract" for each locked token.
+func BurnNFTs(symbol string, ids []uint64) []Action {
+	var actions []Action
+	for chunk := range slices.Chunk(ids, MaxBurn) {
+		actions = append(actions, Action{"nft", "burn", map[string]any{"nfts": idList(symbol, chunk)}})
+	}
+	return actions
+}
+
+func idList(symbol string, ids []uint64) []any {
+	text := make([]string, len(ids)) // the contract rejects numeric ids
+	for i, id := range ids {
+		text[i] = strconv.FormatUint(id, 10)
+	}
+	return []any{map[string]any{"symbol": symbol, "ids": text}}
+}
+
+// NFTEdit sets data properties on one instance. Properties not named keep their values.
+type NFTEdit struct {
+	ID         uint64         `json:"id,string"` // the contract rejects numeric ids
+	Properties map[string]any `json:"properties"`
+}
+
+// MaxEdit is the most instances one setProperties action can change.
+const MaxEdit = 50
+
+// SetNFTProperties edits instances of one NFT, MaxEdit to an action. The sender must be
+// an authorized editor of every property named, and a read-only property can be set only
+// once. One wrong property name, type or permission rejects the whole action; a missing id
+// is reported in Logs.Errors and the rest are edited. Ownership is not checked, so listed
+// and burned instances can be edited too.
+//
+// The contract emits no events: Logs are empty on success. Read the nft contract's
+// <symbol>instances table to confirm, and the action's payload to follow edits.
+func SetNFTProperties(symbol string, edits []NFTEdit) []Action {
+	var actions []Action
+	for chunk := range slices.Chunk(edits, MaxEdit) {
+		actions = append(actions, Action{"nft", "setProperties", map[string]any{"symbol": symbol, "nfts": chunk}})
 	}
 	return actions
 }
@@ -110,10 +158,11 @@ func (l Logs) Moved(from, to, symbol, quantity string) bool {
 
 // IssuedNFT is a new instance reported by an nft issue event.
 type IssuedNFT struct {
-	ID         uint64         `json:"id"`
-	Symbol     string         `json:"symbol"`
-	To         string         `json:"to"`
-	Properties map[string]any `json:"properties"`
+	ID           uint64            `json:"id"`
+	Symbol       string            `json:"symbol"`
+	To           string            `json:"to"`
+	LockedTokens map[string]string `json:"lockedTokens"`
+	Properties   map[string]any    `json:"properties"`
 }
 
 // IssuedNFTs lists the instances these logs show as created.

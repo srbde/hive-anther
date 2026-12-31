@@ -126,3 +126,42 @@ func TestIssue(t *testing.T) {
 		t.Errorf("got %+v, %v", issued, err)
 	}
 }
+
+func TestLockTokens(t *testing.T) {
+	a, err := IssueNFTs([]NFTInstance{{Symbol: "BEE", To: "alice", FeeSymbol: "BEE", LockTokens: map[string]string{"PROPOLIS": "10"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"instances":[{"symbol":"BEE","to":"alice","feeSymbol":"BEE","lockTokens":{"PROPOLIS":"10"}}]}`
+	if got, _ := encode(a.ContractPayload); string(got) != want {
+		t.Errorf("payload %s", got)
+	}
+	logs := Logs{Events: []Event{{"nft", "issue", json.RawMessage(`{"id":7,"lockedTokens":{"PROPOLIS":"10.00000000"}}`)}}}
+	issued, err := logs.IssuedNFTs()
+	if err != nil || len(issued) != 1 || issued[0].LockedTokens["PROPOLIS"] != "10.00000000" {
+		t.Errorf("got %+v, %v", issued, err)
+	}
+}
+
+func TestBurnNFTs(t *testing.T) {
+	if got := len(BurnNFTs("CARD", make([]uint64, 101))); got != 3 {
+		t.Errorf("%d actions", got)
+	}
+	a := BurnNFTs("CARD", []uint64{7, 8})[0]
+	got, _ := encode(a.ContractPayload)
+	if a.ContractName != "nft" || a.ContractAction != "burn" || string(got) != `{"nfts":[{"ids":["7","8"],"symbol":"CARD"}]}` {
+		t.Errorf("%s.%s %s", a.ContractName, a.ContractAction, got)
+	}
+}
+
+func TestSetNFTProperties(t *testing.T) {
+	if got := len(SetNFTProperties("CARD", make([]NFTEdit, 51))); got != 2 {
+		t.Errorf("%d actions", got)
+	}
+	a := SetNFTProperties("CARD", []NFTEdit{{ID: 7, Properties: map[string]any{"type": "doctor"}}})[0]
+	got, _ := encode(a.ContractPayload)
+	if a.ContractName != "nft" || a.ContractAction != "setProperties" ||
+		string(got) != `{"nfts":[{"id":"7","properties":{"type":"doctor"}}],"symbol":"CARD"}` {
+		t.Errorf("%s.%s %s", a.ContractName, a.ContractAction, got)
+	}
+}
