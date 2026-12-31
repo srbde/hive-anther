@@ -26,14 +26,25 @@ type Status struct {
 // Block is an L2 block. L2 and Hive block numbers differ: a Hive block with nothing
 // in it for this chain produces no L2 block.
 type Block struct {
-	BlockNumber         uint64        `json:"blockNumber"`
-	RefHiveBlockNumber  uint64        `json:"refHiveBlockNumber"`
-	RefHiveBlockID      string        `json:"refHiveBlockId"`
-	Timestamp           string        `json:"timestamp"` // UTC, without a zone suffix
-	Hash                string        `json:"hash"`
-	PreviousHash        string        `json:"previousHash"`
-	Transactions        []Transaction `json:"transactions"`
-	VirtualTransactions []Transaction `json:"virtualTransactions"`
+	BlockNumber         uint64          `json:"blockNumber"`
+	RefHiveBlockNumber  uint64          `json:"refHiveBlockNumber"`
+	RefHiveBlockID      string          `json:"refHiveBlockId"`
+	Timestamp           string          `json:"timestamp"` // UTC, without a zone suffix
+	Hash                string          `json:"hash"`
+	PreviousHash        string          `json:"previousHash"`
+	Transactions        []Transaction   `json:"transactions"`
+	VirtualTransactions []Transaction   `json:"virtualTransactions"`
+	Raw                 json.RawMessage `json:"-"` // the block as the node sent it, for archiving
+}
+
+// UnmarshalJSON decodes the block and keeps the original bytes in Raw.
+func (b *Block) UnmarshalJSON(data []byte) error {
+	type plain Block
+	if err := json.Unmarshal(data, (*plain)(b)); err != nil {
+		return err
+	}
+	b.Raw = append(json.RawMessage(nil), data...)
+	return nil
 }
 
 // Transaction is one contract action and its outcome.
