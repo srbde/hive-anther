@@ -154,3 +154,21 @@ func TestEventIDForms(t *testing.T) {
 		}
 	}
 }
+
+// The contract emits ids as they were written, white space and all.
+func TestNFTIDsWithWhiteSpace(t *testing.T) {
+	var logs Logs
+	for _, id := range []string{` 7`, `7\n`, `\t+7\r `, `\ufeff7\u00a0\u2028`} {
+		logs.Events = []Event{{Contract: "nft", Event: "transfer", Data: json.RawMessage(`{"id":"` + id + `"}`)}}
+		if moved, err := logs.TransferredNFTs(); err != nil || len(moved) != 1 || moved[0].ID != 7 {
+			t.Errorf("%s: %+v, %v", id, moved, err)
+		}
+	}
+	// JavaScript does not count U+0085 as white space.
+	for _, id := range []string{`\u00857`, `7 7`, `7.0000000000000000001`, ` `} {
+		logs.Events = []Event{{Contract: "nft", Event: "transfer", Data: json.RawMessage(`{"id":"` + id + `"}`)}}
+		if moved, err := logs.TransferredNFTs(); err == nil {
+			t.Errorf("%s: %+v", id, moved)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Quantities are decimal strings throughout. The contracts reject numbers. Builders that
@@ -286,7 +287,10 @@ func (l Logs) BurnedNFTs() ([]BurnedNFT, error) {
 }
 
 // nftID reads an id from a number or a string. Transfer and burn events carry it as the
-// text the sender wrote, and the contract accepts any numeric form, such as "7.0" or "0x7".
+// text the sender wrote, which the contract reads with bignumber.js: white space around it
+// and other ways of writing a number, such as "7.0" or "0x7", are accepted. The value must
+// be exactly whole: one that only rounding to a float would make whole, such as
+// "7.0000000000000000001", is an error.
 type nftID uint64
 
 func (id *nftID) UnmarshalJSON(data []byte) error {
@@ -296,12 +300,20 @@ func (id *nftID) UnmarshalJSON(data []byte) error {
 			return err
 		}
 	}
-	n, ok := new(big.Rat).SetString(text)
+	n, ok := new(big.Rat).SetString(jsTrim(text))
 	if !ok || !n.IsInt() || !n.Num().IsUint64() {
 		return fmt.Errorf("l2: bad NFT id %s", data)
 	}
 	*id = nftID(n.Num().Uint64())
 	return nil
+}
+
+// jsTrim is JavaScript's String.prototype.trim, which is strings.TrimSpace except that it
+// strips U+FEFF and keeps U+0085.
+func jsTrim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r)
+	})
 }
 
 func nftEvents[T any](l Logs, event string) ([]T, error) {
