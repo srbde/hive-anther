@@ -28,6 +28,26 @@ func TestPackOneActionIsAnObject(t *testing.T) {
 	}
 }
 
+func TestBurnTokens(t *testing.T) {
+	a, err := BurnTokens("ABC", "1.0", "spent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := packer(t).Pack("game", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"contractName":"tokens","contractAction":"transfer","contractPayload":{"memo":"spent","quantity":"1.0","symbol":"ABC","to":"null"}}`
+	if got := ops[0].CustomJSON.JSON; got != want {
+		t.Errorf("got %s", got)
+	}
+	for _, q := range []string{"", "0", "0x1", "1e0", "-1"} {
+		if _, err := BurnTokens("ABC", q, ""); err == nil {
+			t.Errorf("%q accepted", q)
+		}
+	}
+}
+
 func TestPackSplitsAtTheByteLimit(t *testing.T) {
 	actions := make([]Action, 300)
 	for i := range actions {

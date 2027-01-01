@@ -8,7 +8,8 @@ import (
 	"strconv"
 )
 
-// Quantities are decimal strings throughout. The contracts reject numbers.
+// Quantities are decimal strings throughout. The contracts reject numbers. Builders that
+// return no error pass them on unchecked; see ValidateQuantity.
 
 // TransferTokens sends tokens. A transfer to "null" burns them.
 func TransferTokens(to, symbol, quantity, memo string) Action {
@@ -17,6 +18,15 @@ func TransferTokens(to, symbol, quantity, memo string) Action {
 		p["memo"] = memo
 	}
 	return Action{"tokens", "transfer", p}
+}
+
+// BurnTokens destroys tokens of the sender's, lowering the supply. The tokens contract has
+// no burn action: this is a transfer to "null". It cannot be undone.
+func BurnTokens(symbol, quantity, memo string) (Action, error) {
+	if err := ValidateQuantity(quantity); err != nil {
+		return Action{}, err
+	}
+	return TransferTokens("null", symbol, quantity, memo), nil
 }
 
 // IssueTokens creates tokens; only the token's issuer can.
