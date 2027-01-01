@@ -209,7 +209,9 @@ func operationFromJSON(data json.RawMessage) (Operation, error) {
 		}
 		// Another spelling could mean another precision to Hive than to this package.
 		amount, err := types.ParseAmount(op.Amount)
-		if err != nil || amount.String() != op.Amount {
+		// STEEM and SBD are left out: they sign the same bytes as HIVE and HBD, so a
+		// reader could take a transfer to move something else than it does.
+		if err != nil || amount.String() != op.Amount || !slices.Contains([]string{"HIVE", "HBD", "VESTS"}, amount.Symbol) {
 			return nil, fmt.Errorf("invalid amount %q", op.Amount)
 		}
 		return op, nil
