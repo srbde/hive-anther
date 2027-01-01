@@ -304,7 +304,9 @@ func (tx *Transaction) setBlockParams() error {
 		return err
 	}
 
-	block, ok := blockResp.(map[string]any)["block"].(map[string]any)
+	// A failed assertion leaves the map nil, and reading from a nil map is safe.
+	result, _ := blockResp.(map[string]any)
+	block, ok := result["block"].(map[string]any)
 	if !ok {
 		return errors.New("invalid block response")
 	}
@@ -317,6 +319,9 @@ func (tx *Transaction) setBlockParams() error {
 	prevBytes, err := hex.DecodeString(previous)
 	if err != nil {
 		return err
+	}
+	if len(prevBytes) < 8 {
+		return errors.New("invalid previous block")
 	}
 
 	if tx.RefBlockPrefix == 0 {

@@ -334,7 +334,11 @@ func (c *Client) GetDynamicGlobalProperties() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resp.(map[string]any), nil
+	props, ok := resp.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid dynamic global properties response")
+	}
+	return props, nil
 }
 
 // StreamingMode controls whether head block or last irreversible block is followed
