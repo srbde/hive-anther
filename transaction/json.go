@@ -49,6 +49,11 @@ type jsonCustomJSON struct {
 // that UnmarshalJSON would read back to the same bytes: strings must be valid UTF-8,
 // amounts written as Hive writes them ("1.000 HIVE"), and required auths sorted without
 // repeats.
+//
+// The text is for saving and passing on, not for posting to a node as it is: encoding/json
+// writes <, >, & and the line and paragraph separators as \u escapes, which hived misreads,
+// so that it would see other bytes than were signed. Send a transaction with this module's
+// client, which undoes those escapes.
 func (tx Transaction) MarshalJSON() ([]byte, error) {
 	if s := tx.Expiration.Unix(); s <= 0 || s > math.MaxUint32 {
 		return nil, errors.New("transaction has no valid expiration")

@@ -41,3 +41,24 @@ func TestRequestsAvoidUnicodeEscapes(t *testing.T) {
 		t.Errorf("synchronous broadcast sent %s", body)
 	}
 }
+
+// A Marshaler writes its own escapes, which SetEscapeHTML does not reach.
+func TestRequestsUnescapeMarshaledTransaction(t *testing.T) {
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	t.Cleanup(server.Close)
+
+	tx := transaction.NewTransaction(nil)
+	tx.RefBlockPrefix, tx.Expiration = 1, time.Unix(1735689600, 0)
+	tx.AppendOp(&transaction.Transfer{From: "a", To: "b", Amount: "0.001 HIVE", Memo: "<&>\u2028 \\u003c"})
+	if _, err := NewClient([]string{server.URL}, 5).Call("condenser_api", "broadcast_transaction", []any{tx}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `"memo":"<&>` + "\u2028" + ` \\u003c"`; !strings.Contains(body, want) {
+		t.Errorf("sent %s", body)
+	}
+}

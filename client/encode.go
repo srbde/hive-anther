@@ -5,6 +5,13 @@ import (
 	"encoding/json"
 )
 
+// literalEscapes are the characters encoding/json may escape that hived must get as they
+// are. A json.Marshaler such as transaction.Transaction escapes <, > and & even with HTML
+// escaping off, and the line and paragraph separators are escaped whatever the setting.
+var literalEscapes = map[string]string{
+	"u0026": "&", "u003c": "<", "u003e": ">", "u2028": "\u2028", "u2029": "\u2029",
+}
+
 // encodeRequest is json.Marshal with as few \u escapes as encoding/json allows. hived's
 // JSON parser knows only the \t, \n, \r and \\ escapes and takes any other escaped
 // character as it stands, so that \u003c arrives as "u003c" and a signature over "<"
@@ -19,22 +26,18 @@ func encodeRequest(v any) ([]byte, error) {
 	}
 	data := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 
-	// The line and paragraph separators are escaped whatever the setting.
 	out := make([]byte, 0, len(data))
 	for i := 0; i < len(data); i++ {
 		if data[i] != '\\' {
 			out = append(out, data[i])
 			continue
 		}
-		switch rest := data[i+1:]; {
-		case bytes.HasPrefix(rest, []byte("u2028")):
-			out, i = append(out, "\u2028"...), i+5
-		case bytes.HasPrefix(rest, []byte("u2029")):
-			out, i = append(out, "\u2029"...), i+5
-		default:
-			// Taken in pairs, so that an escaped backslash does not start another.
-			out, i = append(out, data[i], data[i+1]), i+1
+		if literal, ok := literalEscapes[string(data[i+1:min(i+6, len(data))])]; ok {
+			out, i = append(out, literal...), i+5
+			continue
 		}
+		// Taken in pairs, so that an escaped backslash does not start another.
+		out, i = append(out, data[i], data[i+1]), i+1
 	}
 	return out, nil
 }
