@@ -20,6 +20,11 @@ import (
 // broadcasts it once it has enough signatures. Where it is kept meanwhile is up to the
 // caller.
 //
+// Hive takes at most 65280 bytes, signatures included. Prepare cannot know how many keys
+// will sign, and leaves room for one per account named: each further one, as for an
+// account whose authority needs several keys, adds 65 bytes. Near the limit, signatures
+// can therefore make a transaction too large to broadcast, so leave that much spare.
+//
 // Who receives one should check it with Operations, then review every operation and the
 // raw L2 JSON in it before signing, taking both chain ids from their own configuration: a
 // signature approves all of it together.
@@ -42,7 +47,7 @@ func Prepare(api transaction.RPCClient, expireIn time.Duration, ops []Operation)
 	if err := tx.Prepare(expireIn); err != nil {
 		return nil, fmt.Errorf("l2: prepare: %w", err)
 	}
-	// A signature per account is the expected number; shared keys need fewer.
+	// A signature per account is the usual number; see above for when it is more.
 	if err := checkSize(tx, accounts); err != nil {
 		return nil, err
 	}
