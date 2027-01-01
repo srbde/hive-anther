@@ -25,7 +25,7 @@ It is meant for backend services, bots and block indexers.
 - **Streams.** `StreamBlocks` and `StreamOperations` deliver head or irreversible data over Go channels.
 - **Encrypted memos.** secp256k1 ECDH, SHA-512 key derivation and AES-256-CBC. A memo is encrypted only if it starts with `#`.
 
-Full reference: [docs/API.md](docs/API.md). More snippets: [docs/guides/EXAMPLES.md](docs/guides/EXAMPLES.md).
+Full reference: [docs/API.md](docs/API.md). More snippets: [docs/guides/EXAMPLES.md](docs/guides/EXAMPLES.md). Open work: [ROADMAP.md](ROADMAP.md).
 
 ---
 
