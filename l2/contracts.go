@@ -100,7 +100,7 @@ const MaxTransfer = 50
 //
 // No errors does not mean an instance moved. Without an error or an event the contract
 // skips ids that do not exist or that the sender does not own (burned ones included),
-// and delegated or soulbound instances. Check the events against the ids sent.
+// and delegated or soulbound instances. Compare Logs.TransferredNFTs with the ids sent.
 func TransferNFTs(to, symbol string, ids []uint64) []Action {
 	var actions []Action
 	for chunk := range slices.Chunk(ids, MaxTransfer) {
@@ -121,8 +121,8 @@ const MaxBurn = 50
 //
 // No errors does not mean an instance was burned. Without an error or an event the
 // contract skips ids that do not exist or that the sender does not own (burned and listed
-// ones included), and delegated instances, even while an undelegation is pending. Check
-// the events against the ids sent.
+// ones included), and delegated instances, even while an undelegation is pending. Compare
+// Logs.BurnedNFTs with the ids sent.
 func BurnNFTs(symbol string, ids []uint64) []Action {
 	var actions []Action
 	for chunk := range slices.Chunk(ids, MaxBurn) {
@@ -201,16 +201,120 @@ type IssuedNFT struct {
 
 // IssuedNFTs lists the instances these logs show as created.
 func (l Logs) IssuedNFTs() ([]IssuedNFT, error) {
-	var issued []IssuedNFT
+	return nftEvents[IssuedNFT](l, "issue")
+}
+
+// TransferredNFT is one instance moved, as reported by an nft transfer event.
+type TransferredNFT struct {
+	ID       uint64 `json:"id"`
+	Symbol   string `json:"symbol"`
+	From     string `json:"from"`
+	FromType string `json:"fromType"` // "u" for a user, "c" for a contract
+	To       string `json:"to"`
+	ToType   string `json:"toType"`
+}
+
+// UnmarshalJSON decodes the event's data.
+func (n *TransferredNFT) UnmarshalJSON(data []byte) error {
+	type plain TransferredNFT
+	v := struct {
+		*plain
+		ID nftID `json:"id"`
+	}{plain: (*plain)(n)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	n.ID = uint64(v.ID)
+	return nil
+}
+
+// TransferredNFTs lists the instances these logs show as moved, including moves made by
+// contracts, such as a market listing or the release of NFTs locked in a burned one.
+func (l Logs) TransferredNFTs() ([]TransferredNFT, error) {
+	return nftEvents[TransferredNFT](l, "transfer")
+}
+
+// NFTSet names instances of one NFT.
+type NFTSet struct {
+	Symbol string   `json:"symbol"`
+	IDs    []uint64 `json:"ids"`
+}
+
+// UnmarshalJSON decodes a set as events carry it.
+func (n *NFTSet) UnmarshalJSON(data []byte) error {
+	var v struct {
+		Symbol string  `json:"symbol"`
+		IDs    []nftID `json:"ids"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	n.Symbol, n.IDs = v.Symbol, make([]uint64, len(v.IDs))
+	for i, id := range v.IDs {
+		n.IDs[i] = uint64(id)
+	}
+	return nil
+}
+
+// BurnedNFT is one instance destroyed, as reported by an nft burn event.
+type BurnedNFT struct {
+	ID             uint64            `json:"id"`
+	Symbol         string            `json:"symbol"`
+	Account        string            `json:"account"` // who burned it and received what was locked
+	OwnedBy        string            `json:"ownedBy"` // "u" for a user, "c" for a contract
+	UnlockedTokens map[string]string `json:"unlockedTokens"`
+	UnlockedNFTs   []NFTSet          `json:"unlockedNfts"`
+}
+
+// UnmarshalJSON decodes the event's data.
+func (n *BurnedNFT) UnmarshalJSON(data []byte) error {
+	type plain BurnedNFT
+	v := struct {
+		*plain
+		ID nftID `json:"id"`
+	}{plain: (*plain)(n)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	n.ID = uint64(v.ID)
+	return nil
+}
+
+// BurnedNFTs lists the instances these logs show as destroyed.
+func (l Logs) BurnedNFTs() ([]BurnedNFT, error) {
+	return nftEvents[BurnedNFT](l, "burn")
+}
+
+// nftID reads an id from a number or a string. Transfer and burn events carry it as the
+// text the sender wrote, and the contract accepts any numeric form, such as "7.0" or "0x7".
+type nftID uint64
+
+func (id *nftID) UnmarshalJSON(data []byte) error {
+	text := string(data)
+	if len(data) > 0 && data[0] == '"' {
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+	}
+	n, ok := new(big.Rat).SetString(text)
+	if !ok || !n.IsInt() || !n.Num().IsUint64() {
+		return fmt.Errorf("l2: bad NFT id %s", data)
+	}
+	*id = nftID(n.Num().Uint64())
+	return nil
+}
+
+func nftEvents[T any](l Logs, event string) ([]T, error) {
+	var found []T
 	for _, e := range l.Events {
-		if e.Contract != "nft" || e.Event != "issue" {
+		if e.Contract != "nft" || e.Event != event {
 			continue
 		}
-		var n IssuedNFT
-		if err := json.Unmarshal(e.Data, &n); err != nil {
-			return nil, fmt.Errorf("l2: nft issue event: %w", err)
+		var v T
+		if err := json.Unmarshal(e.Data, &v); err != nil {
+			return nil, fmt.Errorf("l2: nft %s event: %w", event, err)
 		}
-		issued = append(issued, n)
+		found = append(found, v)
 	}
-	return issued, nil
+	return found, nil
 }

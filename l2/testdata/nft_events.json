@@ -1,0 +1,152 @@
+{
+ "8247168cad9a8fb38a0b97b057941e0450dc0050": {
+  "blockNumber": 64698,
+  "refHiveBlockNumber": 113010677,
+  "transactionId": "8247168cad9a8fb38a0b97b057941e0450dc0050",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "issueMultiple",
+  "payload": "{\"instances\":[{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}},{\"symbol\":\"CWNFTA\",\"to\":\"agent.smith02\",\"feeSymbol\":\"BEE\",\"lockTokens\":{\"CWTOKA\":\"27.145\"}}],\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"tokens\",\"event\":\"transferToContract\",\"data\":{\"from\":\"agent.smith02\",\"to\":\"nft\",\"symbol\":\"CWTOKA\",\"quantity\":\"27.145\"}},{\"contract\":\"tokens\",\"event\":\"transfer\",\"data\":{\"from\":\"agent.smith02\",\"to\":\"hoarding\",\"symbol\":\"BEE\",\"quantity\":\"0.00400000\"}},{\"contract\":\"nft\",\"event\":\"issue\",\"data\":{\"from\":\"agent.smith02\",\"fromType\":\"user\",\"to\":\"agent.smith02\",\"toType\":\"user\",\"symbol\":\"CWNFTA\",\"lockedTokens\":{\"CWTOKA\":\"27.145\"},\"lockedNfts\":[],\"soulBound\":false,\"properties\":{},\"id\":11}},{\"contract\":\"tokens\",\"event\":\"transferToContract\",\"data\":{\"from\":\"agent.smith02\",\"to\":\"nft\",\"symbol\":\"CWTOKA\",\"quantity\":\"27.145\"}},{\"contract\":\"tokens\",\"event\":\"transfer\",\"data\":{\"from\":\"agent.smith02\",\"to\":\"hoarding\",\"symbol\":\"BEE\",\"quantity\":\"0.00400000\"}},{\"contract\":\"nft\",\"event\":\"issue\",\"data\":{\"from\":\"agent.smith02\",\"fromType\":\"user\",\"to\":\"agent.smith02\",\"toType\":\"user\",\"symbol\":\"CWNFTA\",\"lockedTokens\":{\"CWTOKA\":\"27.145\"},\"lockedNfts\":[],\"soulBound\":false,\"properties\":{},\"id\":12}},{\"contract\":\"tokens\",\"event\":\"transferToContract\",\"data\":{\"from\":\"agent.smith02\",\"to\":\"nft\",\"symbol\":\"CWTOKA\",\"quantity\":\"27.145\"}},{\"contract\":\"tokens\",\"event\":\"transfer\",\"data\":{\"from\":\"agent.smith02\",\"to\":\"hoarding\",\"symbol\":\"BEE\",\"quantity\":\"0.00400000\"}},{\"contract\":\"nft\",\"event\":\"issue\",\"data\":{\"from\":\"agent.smith02\",\"fromType\":\"user\",\"to\":\"agent.smith02\",\"toType\":\"user\",\"symbol\":\"CWNFTA\",\"lockedTokens\":{\"CWTOKA\":\"27.145\"},\"lockedNfts\":[],\"soulBound\":false,\"properties\":{},\"id\":13}}],\"errors\":[\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\",\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\",\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\",\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\",\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\",\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\",\"invalid basket of tokens to lock (cannot lock more than 10 token types; issuing account must have enough balance)\"]}"
+ },
+ "444fd40da301632c11934a3ab8f28544da638f68-0": {
+  "blockNumber": 64671,
+  "refHiveBlockNumber": 113010624,
+  "transactionId": "444fd40da301632c11934a3ab8f28544da638f68-0",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "transfer",
+  "payload": "{\"to\":\"agent.smith01\",\"nfts\":[{\"symbol\":\"CWNFTA\",\"ids\":[\"1\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"nft\",\"event\":\"transfer\",\"data\":{\"from\":\"agent.smith02\",\"fromType\":\"u\",\"to\":\"agent.smith01\",\"toType\":\"u\",\"symbol\":\"CWNFTA\",\"id\":\"1\"}}]}"
+ },
+ "444fd40da301632c11934a3ab8f28544da638f68-1": {
+  "blockNumber": 64671,
+  "refHiveBlockNumber": 113010624,
+  "transactionId": "444fd40da301632c11934a3ab8f28544da638f68-1",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "transfer",
+  "payload": "{\"to\":\"agent.smith03\",\"nfts\":[{\"symbol\":\"CWNFTA\",\"ids\":[\"1\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "f8c6894ae61a4494ae61449680daa881322029b3-0": {
+  "blockNumber": 64675,
+  "refHiveBlockNumber": 113010632,
+  "transactionId": "f8c6894ae61a4494ae61449680daa881322029b3-0",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"symbol\":\"CWNFTA\",\"ids\":[\"3\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"nft\",\"event\":\"burn\",\"data\":{\"account\":\"agent.smith02\",\"ownedBy\":\"u\",\"unlockedTokens\":{},\"unlockedNfts\":[],\"symbol\":\"CWNFTA\",\"id\":\"3\"}}]}"
+ },
+ "f8c6894ae61a4494ae61449680daa881322029b3-1": {
+  "blockNumber": 64675,
+  "refHiveBlockNumber": 113010632,
+  "transactionId": "f8c6894ae61a4494ae61449680daa881322029b3-1",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "transfer",
+  "payload": "{\"to\":\"agent.smith01\",\"nfts\":[{\"symbol\":\"CWNFTA\",\"ids\":[\"3\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "6a8a5ae5b6bb22795f00df4235fe84036fde02e2-1": {
+  "blockNumber": 64673,
+  "refHiveBlockNumber": 113010628,
+  "transactionId": "6a8a5ae5b6bb22795f00df4235fe84036fde02e2-1",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"symbol\":\"CWNFTA\",\"ids\":[\"2\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "de5935482eeaa030e405d710b215ec38817eb596": {
+  "blockNumber": 64713,
+  "refHiveBlockNumber": 113010717,
+  "transactionId": "de5935482eeaa030e405d710b215ec38817eb596",
+  "sender": "agent.smith01",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"symbol\":\"CWNFTA\",\"ids\":[\"14\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"tokens\",\"event\":\"transferFromContract\",\"data\":{\"from\":\"nft\",\"to\":\"agent.smith01\",\"symbol\":\"CWTOKA\",\"quantity\":\"2.500\"}},{\"contract\":\"nft\",\"event\":\"burn\",\"data\":{\"account\":\"agent.smith01\",\"ownedBy\":\"u\",\"unlockedTokens\":{\"CWTOKA\":\"2.500\"},\"unlockedNfts\":[],\"symbol\":\"CWNFTA\",\"id\":\"14\"}}]}"
+ },
+ "f128051370a21d930c79d163cb0f6022eec2327e": {
+  "blockNumber": 75799,
+  "refHiveBlockNumber": 113042116,
+  "transactionId": "f128051370a21d930c79d163cb0f6022eec2327e",
+  "sender": "agent.smith01",
+  "contract": "nft",
+  "action": "transfer",
+  "payload": "{\"nfts\":[{\"ids\":[\"1\",\"2\",\"9999\"],\"symbol\":\"CWNFTA\"}],\"to\":\"agent.smith02\",\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"nft\",\"event\":\"transfer\",\"data\":{\"from\":\"agent.smith01\",\"fromType\":\"u\",\"to\":\"agent.smith02\",\"toType\":\"u\",\"symbol\":\"CWNFTA\",\"id\":\"1\"}},{\"contract\":\"nft\",\"event\":\"transfer\",\"data\":{\"from\":\"agent.smith01\",\"fromType\":\"u\",\"to\":\"agent.smith02\",\"toType\":\"u\",\"symbol\":\"CWNFTA\",\"id\":\"2\"}}]}"
+ },
+ "28dbc86a575399f709cb3b316a2305f3af71fc99": {
+  "blockNumber": 75803,
+  "refHiveBlockNumber": 113042128,
+  "transactionId": "28dbc86a575399f709cb3b316a2305f3af71fc99",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"ids\":[\"1\",\"2\",\"9999\"],\"symbol\":\"CWNFTA\"}],\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"nft\",\"event\":\"burn\",\"data\":{\"account\":\"agent.smith02\",\"ownedBy\":\"u\",\"unlockedTokens\":{},\"unlockedNfts\":[],\"symbol\":\"CWNFTA\",\"id\":\"1\"}},{\"contract\":\"nft\",\"event\":\"burn\",\"data\":{\"account\":\"agent.smith02\",\"ownedBy\":\"u\",\"unlockedTokens\":{},\"unlockedNfts\":[],\"symbol\":\"CWNFTA\",\"id\":\"2\"}}]}"
+ },
+ "26465f435893b766d8a2907b85a11e7d8777134a-0": {
+  "blockNumber": 64791,
+  "refHiveBlockNumber": 113010909,
+  "transactionId": "26465f435893b766d8a2907b85a11e7d8777134a-0",
+  "sender": "agent.smith03",
+  "contract": "nft",
+  "action": "delegate",
+  "payload": "{\"to\":\"agent.smith02\",\"nfts\":[{\"symbol\":\"PNPJYV\",\"ids\":[\"8\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{\"events\":[{\"contract\":\"nft\",\"event\":\"delegate\",\"data\":{\"from\":\"agent.smith03\",\"fromType\":\"u\",\"to\":\"agent.smith02\",\"toType\":\"u\",\"symbol\":\"PNPJYV\",\"id\":\"8\"}}]}"
+ },
+ "26465f435893b766d8a2907b85a11e7d8777134a-1": {
+  "blockNumber": 64791,
+  "refHiveBlockNumber": 113010909,
+  "transactionId": "26465f435893b766d8a2907b85a11e7d8777134a-1",
+  "sender": "agent.smith03",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"symbol\":\"PNPJYV\",\"ids\":[\"8\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "26465f435893b766d8a2907b85a11e7d8777134a-2": {
+  "blockNumber": 64791,
+  "refHiveBlockNumber": 113010909,
+  "transactionId": "26465f435893b766d8a2907b85a11e7d8777134a-2",
+  "sender": "agent.smith03",
+  "contract": "nft",
+  "action": "transfer",
+  "payload": "{\"to\":\"agent.smith01\",\"nfts\":[{\"symbol\":\"PNPJYV\",\"ids\":[\"8\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "1939b4be205051379c189a3a9d9c196a92718586-1": {
+  "blockNumber": 64795,
+  "refHiveBlockNumber": 113010918,
+  "transactionId": "1939b4be205051379c189a3a9d9c196a92718586-1",
+  "sender": "agent.smith03",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"symbol\":\"PNPJYV\",\"ids\":[\"8\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "48e0c9b8235c38c92178d2865ec0996c88c8a37d": {
+  "blockNumber": 73501,
+  "refHiveBlockNumber": 113035942,
+  "transactionId": "48e0c9b8235c38c92178d2865ec0996c88c8a37d",
+  "sender": "agent.smith03",
+  "contract": "nft",
+  "action": "burn",
+  "payload": "{\"nfts\":[{\"symbol\":\"PNPJYV\",\"ids\":[\"9999\"]}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ },
+ "6801d1c0d01ece3cda4551fc9fadbd00d3433f66-1": {
+  "blockNumber": 64694,
+  "refHiveBlockNumber": 113010666,
+  "transactionId": "6801d1c0d01ece3cda4551fc9fadbd00d3433f66-1",
+  "sender": "agent.smith02",
+  "contract": "nft",
+  "action": "setProperties",
+  "payload": "{\"symbol\":\"CWNFTA\",\"nfts\":[{\"id\":\"10\",\"properties\":{\"label\":\"after-burn\"}}],\"isSignedWithActiveKey\":true}",
+  "logs": "{}"
+ }
+}
