@@ -1,48 +1,31 @@
 # 🌿 Anther
 
-**The modern, secure, and production-ready Go SDK for the Hive blockchain. Built for production. Made to last.**
+**A Go SDK for the Hive blockchain and its L2 contract protocol.**
 
-Go is built for high-performance concurrency, network resilience, and robust system-level tooling. **Anther** brings those strengths to the Hive blockchain. It is designed from the ground up to provide secure, offline transaction serialization and signing, multi-signature authority validation, and native goroutine/channel-based blockchain streaming.
+**Anther** builds, signs and broadcasts Hive transactions locally, reads and streams the chain, and works with Hive L2 tokens and NFTs, using goroutines, channels and `context.Context` the way Go programs expect.
 
-If you are building high-throughput backend services, bots, or block indexers on Hive, Anther is your foundation.
-
----
-
-**Secured and Native:** Anther uses the battle-tested **secp256k1** and **btcutil** packages, and implements a native binary serialization engine. It has zero external dependencies for protocol-level serialization and signing.
+It is meant for backend services, bots and block indexers.
 
 ---
 
-## Why Anther?
+## What is in the box
 
-The Hive ecosystem deserves infrastructure that is safe and fast by default.
+| Package       | Purpose                                                                          |
+| ------------- | -------------------------------------------------------------------------------- |
+| `client`      | JSON-RPC calls with node failover and retries, block and operation streams        |
+| `transaction` | Operations, local serialization, signing, multi-signature and held transactions   |
+| `l2`          | Hive L2 contract-protocol nodes: token and NFT actions, signing, outcomes, tables |
+| `account`     | Account data, voting power, Resource Credits, follow and mute                     |
+| `wallet`      | In-memory keys by account and role                                                |
+| `memo`        | Encrypted memos                                                                   |
+| `quorum`      | Reads that several Hive nodes must agree on                                       |
+| `haf`         | HAF REST lookups                                                                  |
 
-### 🔒 Audited Cryptography & Local Serialization
+- **Local serialization and signing.** Operations are encoded to Hive's wire bytes and signed in your process, with canonical secp256k1 signatures. No node sees a private key. Signing uses [Decred's secp256k1](https://github.com/decred/dcrd/tree/master/dcrec/secp256k1); that module and `golang.org/x/crypto` are the only dependencies.
+- **Streams.** `StreamBlocks` and `StreamOperations` deliver head or irreversible data over Go channels.
+- **Encrypted memos.** secp256k1 ECDH, SHA-512 key derivation and AES-256-CBC. A memo is encrypted only if it starts with `#`.
 
-Anther strips out deprecated RPC-based serialization (`get_transaction_hex`). In its place:
-
-- **[btcutil](https://github.com/btcsuite/btcd/tree/master/btcutil)**: Audited, robust package for handling WIF key formats and Base58 checksum encodings.
-- **[secp256k1/ecdsa](https://github.com/decred/dcrd/tree/master/dcrec/secp256k1)**: Uses Decred's secp256k1 compact signature engine to generate canonical signatures (s ≤ N/2) and recovery IDs natively.
-- **Offline Serialization**: Encodes operations (`Vote`, `Comment`, `Transfer`, `CommentOptions`, `CreateClaimedAccount`, `AccountUpdate`, etc.) into exact consensus-compatible wire bytes locally.
-
-### ⚡ Concurrency & Blockchain Streaming
-
-Anther leverages Go's concurrency primitives to provide native blockchain feeds:
-
-- **Goroutine & Channel Streams**: Streams blocks (`StreamBlocks`) or applied/virtual operations (`StreamOperations`) natively via Go channels.
-- **Node Failover & Retry Backoff**: Transparently retries failed requests and falls over to alternative nodes with exponential backoff.
-- **Context-Aware API**: Fully supports Go's `context.Context` for deadlines and cancellation across all network operations.
-
-### 🔒 Private Memo Encryption (ECIES)
-
-Anther features built-in support for ECIES memo encryption and decryption matching Pollen and Nectar implementations:
-
-- **secp256k1 ECDH**: Derives shared secrets using Elliptic Curve Diffie-Hellman (`btcec.GenerateSharedSecret`).
-- **AES-CBC-256 PKCS#7**: Secure encryption/decryption with in-memory padding validation.
-- **Fallback Decryption**: Transparently falls back to raw strings for legacy/unpadded memos.
-
-### 🔌 Ecosystem Alignment
-
-Anther is the Go counterpart to **[Pollen](https://github.com/srbde/hive-pollen)** (TypeScript) and **[Nectar](https://github.com/srbde/hive-nectar)** (Python). Together, they form a unified, secure foundation for building cross-platform Hive applications under the **SRBDE** umbrella.
+Full reference: [docs/API.md](docs/API.md). More snippets: [docs/guides/EXAMPLES.md](docs/guides/EXAMPLES.md).
 
 ---
 
@@ -54,7 +37,9 @@ Requires Go >= 1.26.3.
 go get github.com/srbde/hive-anther
 ```
 
-### Read account data (Go)
+The examples use the test accounts `agent.smith01` and `agent.smith02`. Put your own account names and keys in their place.
+
+### Read account data
 
 ```go
 package main
@@ -68,11 +53,9 @@ import (
 )
 
 func main() {
-	// Initialize client
 	api := client.NewClient([]string{"https://api.hive.blog"}, 30)
 
-	// Fetch account
-	acc := account.NewAccount("thecrazygm", api)
+	acc := account.NewAccount("agent.smith01", api)
 	if err := acc.Refresh(); err != nil {
 		log.Fatalf("failed to fetch account: %v", err)
 	}
@@ -101,30 +84,126 @@ func main() {
 	api := client.NewClient([]string{"https://api.hive.blog"}, 30)
 	tx := transaction.NewTransaction(api)
 
-	// Add operations
 	tx.AppendOp(&transaction.Transfer{
-		From:   "youraccount",
-		To:     "recipient",
+		From:   "agent.smith01",
+		To:     "agent.smith02",
 		Amount: "0.001 HIVE",
 		Memo:   "Sent with Anther 🌿",
 	})
 
-	// Sign transaction offline
-	wif := os.Getenv("ACTIVE_WIF")
-	if err := tx.Sign(wif); err != nil {
+	// Signed locally; the key never leaves this process.
+	if err := tx.Sign(os.Getenv("ACTIVE_WIF")); err != nil {
 		log.Fatalf("failed to sign transaction: %v", err)
 	}
 
-	// Broadcast
-	result, err := tx.Broadcast()
+	receipt, err := api.BroadcastTransactionSynchronous(tx)
 	if err != nil {
+		// errors.Is(err, client.ErrBroadcastOutcomeUnknown) means it may still be
+		// included: look it up with api.LocateTransaction before paying again.
 		log.Fatalf("failed to broadcast: %v", err)
 	}
-	fmt.Printf("Transaction broadcasted: %v\n", result)
+	fmt.Printf("Transaction %s confirmed\n", receipt.TxID)
 }
 ```
 
-### Stream operations live
+### Hive L2: tokens and NFTs
+
+The `l2` package talks to Hive L2 contract-protocol nodes. Nothing is defaulted: you name the node URLs and the L2 chain id. A send goes in four steps:
+
+1. Build actions (`TransferTokens`, `IssueTokens`, `IssueNFTs`, `TransferNFTs`, ...).
+2. `Pack` them into `custom_json` operations for the signing account.
+3. `Sign` up to five operations into one Hive transaction, and broadcast it.
+4. Ask the L2 node for the `Outcome` of each action id.
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/srbde/hive-anther/client"
+	"github.com/srbde/hive-anther/l2"
+)
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	hive := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	node, err := l2.New([]string{os.Getenv("L2_NODE_URL")}, os.Getenv("L2_CHAIN_ID"), l2.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := node.CheckChain(ctx); err != nil {
+		log.Fatal(err)
+	}
+
+	ops, err := node.Pack("agent.smith01",
+		l2.TransferTokens("agent.smith02", "BEE", "0.001", "Sent with Anther"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// An empty Hive chain id means mainnet.
+	signed, err := l2.Sign(hive, "", os.Getenv("ACTIVE_WIF"), ops)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// In a real service, store signed here: resending it cannot apply it twice.
+
+	receipt, err := hive.BroadcastTransactionSynchronous(signed.Transaction)
+	if err != nil {
+		log.Fatalf("broadcast of %s: %v", signed.HiveTxID, err)
+	}
+	if receipt.BlockNum == nil {
+		log.Fatalf("no block number for %s; see LocateTransaction", signed.HiveTxID)
+	}
+
+	for {
+		outcome, logs, err := node.Outcome(ctx, signed.ActionIDs[0], *receipt.BlockNum)
+		if err != nil {
+			log.Fatal(err)
+		}
+		switch outcome {
+		case l2.Pending:
+			select {
+			case <-time.After(3 * time.Second):
+				continue
+			case <-ctx.Done():
+				log.Fatalf("still pending: %s", signed.ActionIDs[0])
+			}
+		case l2.Succeeded:
+			// No errors is not proof: look for the change you asked for.
+			if !logs.Moved("agent.smith01", "agent.smith02", "BEE", "0.001") {
+				log.Fatal("recorded without errors, but nothing moved")
+			}
+			fmt.Println("moved")
+		default:
+			log.Fatalf("%s: %v", outcome, logs.Errors)
+		}
+		return
+	}
+}
+```
+
+Read the outcomes with care:
+
+| Outcome     | Meaning                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------- |
+| `Pending`   | The node may not have processed the Hive block yet. Ask again.                                       |
+| `Succeeded` | Recorded without errors. **It may not have happened**: a contract can skip all or part of an action. |
+| `Failed`    | Recorded with errors. Some events may still have happened.                                           |
+| `Missing`   | The node is past the Hive block and has no record. Final only once that block is irreversible.       |
+
+- **Several signers:** `l2.SignMany` signs one transaction with several keys. The operations succeed or fail together on Hive, but the L2 node runs each action on its own.
+- **Signing in turns:** `l2.Prepare` makes an unsigned held transaction, each party checks it with `l2.Operations` and calls `AddSignature`, and anyone broadcasts it. A signed copy cannot be cancelled except by changing the key, so treat it as a secret. See [the guide](docs/guides/EXAMPLES.md#hive-l2-held-transactions).
+- **Tables:** `Find`, `FindOne` and `FindAll` read contract tables.
+
+### Stream operations
 
 ```go
 package main
@@ -144,23 +223,19 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Stream irreversible transfer operations
+	// Irreversible transfer operations, from the current block.
 	ops, errs := api.StreamOperations(ctx, 0, client.Irreversible, []string{"transfer"})
 
-	for {
-		select {
-		case op := <-ops:
-			if op != nil {
-				fmt.Printf("Transfer [Block %d]: %v\n", op.Block, op.Op[1])
-			}
-		case err := <-errs:
-			if err != nil {
-				log.Printf("Streaming error: %v", err)
-			}
-		case <-ctx.Done():
-			fmt.Println("Streaming stopped.")
-			return
+	// Errors must be drained too, or the stream stalls.
+	go func() {
+		for err := range errs {
+			log.Printf("stream error: %v", err)
 		}
+	}()
+
+	// Both channels close when ctx is done.
+	for op := range ops {
+		fmt.Printf("Transfer [Block %d]: %v\n", op.Block, op.Op[1])
 	}
 }
 ```
@@ -175,7 +250,7 @@ Anther uses standard Go tooling alongside a structured Makefile.
 # Auto-format codebase
 make fmt
 
-# Run all unit tests with the race detector
+# Run all tests with the race detector
 make test
 
 # Compile all modules
@@ -184,32 +259,9 @@ make build
 
 ---
 
-## 📜 Standing on Shoulders
-
-Anther is a completely original Go library designed from the ground up to bring Hive development to the Go ecosystem. It was built using the TAPOS headers, transaction signatures, and cryptographic standards verified by the SRBDE team to ensure 100% mathematical consensus compatibility with the Hive blockchain.
-
----
-
 ## 🌐 Built by SRBDE
 
-**Anther** is developed and maintained by the **Sustainable Resource and Business Development Enterprise (SRBDE)** — an open-source infrastructure organization building tools and platforms for communities that build things together.
-
-We apply the logic of agricultural sustainability to software: the goal is always to return more to the ecosystem than we extract.
-
-- **Open source is our value, not just our business model.**
-- **Our commercial products fund our open-source core. The open work is the mission.**
-
-### Explore the Ecosystem
-
-| Project                                               | Description                       |
-| ----------------------------------------------------- | --------------------------------- |
-| [Pollen](https://github.com/srbde/hive-pollen)        | The modern Hive TypeScript SDK    |
-| [Anther](https://github.com/srbde/hive-anther)        | The modern Hive Go SDK            |
-| [Xylem](https://github.com/srbde/hive-xylem)          | The modern Hive Rust SDK          |
-| [Nectar](https://github.com/srbde/hive-nectar)        | The modern Hive Python SDK        |
-| [nectarengine](https://github.com/srbde/nectarengine) | The Hive-Engine sidechain library |
-| [ecoinstats.net](https://ecoinstats.net)              | SRBDE corporate hub               |
-| [thecrazygm.com](https://thecrazygm.com)              | Open gaming tools & TTRPGs        |
+Anther is developed and maintained by [SRBDE](https://ecoinstats.net). Sister Hive SDKs: [Pollen](https://github.com/srbde/hive-pollen) (TypeScript), [Xylem](https://github.com/srbde/hive-xylem) (Rust) and [Nectar](https://github.com/srbde/hive-nectar) (Python).
 
 ---
 

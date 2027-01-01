@@ -1,327 +1,305 @@
-# Anther Go - Usage Examples
+# Anther usage examples
 
-This document demonstrates how to use the Anther Go library for common Hive blockchain operations.
+The examples use the test accounts `agent.smith01` and `agent.smith02`. Put your own account names and keys in their place. Keep keys in the environment or a secret store, never in source or version control.
 
-## Running the Examples
+## Runnable programs
 
-### 1. Account Query Example (main.go)
+Run these from the repository root.
 
-Query account information, voting power, and resource credits:
+| Command                          | What it does                                                   | Needs         |
+| -------------------------------- | -------------------------------------------------------------- | ------------- |
+| `go run .`                       | Tour: chain status, a block, an account, memos, serialization  | Nothing       |
+| `go run ./examples/advanced-api` | Config, account history, voting power and Resource Credits     | Nothing       |
+| `go run ./examples/block-range`  | Fetches a range of blocks                                      | Nothing       |
+| `go run ./examples/comment-feed` | Streams new posts and comments                                 | Nothing       |
+| `go run ./examples/memo-demo`    | Encrypts and decrypts a memo with sample keys                  | Nothing       |
+| `go run ./examples/verify-keys`  | Finds the account for a key and lists its public keys          | `ACTIVE_WIF`  |
+| `go run ./examples/send`         | **Broadcasts** 0.001 HIVE from `agent.smith01` to `agent.smith02` | `ACTIVE_WIF`  |
+| `go run ./examples/vote-bot`     | **Broadcasts** votes that copy another account's votes         | `POSTING_KEY` |
 
-```bash
-./nectar-go
-```
+`vote-bot` also reads `BOT_USER`, `FOLLOW_USER` and `VOTE_WEIGHT`.
 
-**Output includes:**
-
-- Account basic information (name, balance, vesting shares)
-- Current voting power with mana regeneration
-- Resource Credit (RC) information
-- Transfer transaction example (unsigned)
-
-**Example Output:**
-
-```text
-=== Anther Go Library - Account Query ===
-
-Fetching account data for 'thecrazygm'...
-✓ Account data fetched successfully
-
---- Basic Account Information ---
-Account Name: thecrazygm
-Balance: 69.997 HIVE
-HBD Balance: 0.000 HBD
-Vesting Shares: 10042034.757156 VESTS
-Created: 2017-05-05T23:09:12
-
---- Voting Power ---
-Current Voting Power: 55.03%
-
---- Resource Credits (RC) ---
-Current RC: 100.00%
-Last RC: 100.00%
-Current Mana: 10044055506129
-```
-
-### 2. Transfer Example (examples/transfer.go)
-
-Send a 0.001 HIVE transfer with a memo, signed with an active key:
-
-```bash
-# Build the transfer example
-go build -o examples/transfer ./examples
-
-# Run with your active WIF key from environment
-export ACTIVE_WIF="5Kxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-./examples/transfer
-```
-
-**What it does:**
-
-1. Loads the active key from the `ACTIVE_WIF` environment variable
-2. Creates a wallet and adds the key
-3. Fetches account data
-4. Creates a transfer transaction:
-   - From: thecrazygm
-   - To: ecoinstant
-   - Amount: 0.001 HIVE
-   - Memo: "Hello from golang!"
-5. Signs the transaction with the active key
-6. Broadcasts it to the network
-
-**Example Output:**
-
-```text
-=== Anther Go Library - Transfer Example ===
-
-Adding active key to wallet...
-✓ Key added successfully
-
-Fetching account data...
-✓ Account data fetched successfully
-
---- Account Information ---
-Account: thecrazygm
-Current Balance: 69.997 HIVE
-
---- Creating Transfer ---
-Transfer prepared:
-  From: thecrazygm
-  To: ecoinstant
-  Amount: 0.001 HIVE
-  Memo: Hello from golang!
-
---- Signing Transaction ---
-Signing with active key...
-✓ Transaction signed successfully
-✓ Signatures: 1
-
---- Broadcasting Transaction ---
-Broadcasting to network...
-✓ Transaction broadcast successfully!
-
-Result: <transaction_response>
-
-=== Transfer Complete ===
-```
-
-## Library Usage
-
-### Basic Account Operations
+## Accounts
 
 ```go
 package main
 
 import (
-    "github.com/srbde/hive-anther/account"
-    "github.com/srbde/hive-anther/client"
+	"fmt"
+	"log"
+
+	"github.com/srbde/hive-anther/account"
+	"github.com/srbde/hive-anther/client"
 )
 
 func main() {
-    // Create API client
-    api := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	api := client.NewClient([]string{"https://api.hive.blog"}, 30)
 
-    // Create account instance
-    acc := account.NewAccount("username", api)
+	acc := account.NewAccount("agent.smith01", api)
+	if err := acc.Refresh(); err != nil {
+		log.Fatal(err)
+	}
 
-    // Fetch account data
-    acc.Refresh()
-
-    // Get voting power
-    vp, _ := acc.VotingPower()
-
-    // Get resource credits
-    rc, _ := acc.RC()
-
-    // Get RC info
-    rcInfo, _ := acc.RCInfo()
+	vp, err := acc.VotingPower() // percent
+	if err != nil {
+		log.Fatal(err)
+	}
+	rc, err := acc.RC() // percent
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("voting power %.2f%%, RC %.2f%%\n", vp, rc)
 }
 ```
 
-### Transfer Operation
+## Transfer, signed with a wallet
 
 ```go
 package main
 
 import (
-    "github.com/srbde/hive-anther/transaction"
-    "github.com/srbde/hive-anther/wallet"
-    "github.com/srbde/hive-anther/client"
+	"log"
+	"os"
+
+	"github.com/srbde/hive-anther/client"
+	"github.com/srbde/hive-anther/transaction"
+	"github.com/srbde/hive-anther/wallet"
 )
 
 func main() {
-    api := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	api := client.NewClient([]string{"https://api.hive.blog"}, 30)
 
-    // Create transaction
-    tx := transaction.NewTransaction(api)
+	tx := transaction.NewTransaction(api)
+	tx.AppendOp(&transaction.Transfer{
+		From:   "agent.smith01",
+		To:     "agent.smith02",
+		Amount: "0.001 HIVE",
+		Memo:   "Payment",
+	})
 
-    // Create transfer operation
-    transfer := &transaction.Transfer{
-        From:   "sender_account",
-        To:     "receiver_account",
-        Amount: "1.000 HIVE",
-        Memo:   "Payment for services",
-    }
+	w := wallet.NewWallet()
+	if err := w.AddKey("agent.smith01", "active", os.Getenv("ACTIVE_WIF")); err != nil {
+		log.Fatal(err)
+	}
+	if err := w.Sign(tx, "agent.smith01", "active"); err != nil {
+		log.Fatal(err)
+	}
 
-    tx.AppendOp(transfer)
-
-    // Sign with wallet
-    w := wallet.NewWallet()
-    w.AddKey("sender_account", "active", "5KxxxWIFKey")
-    w.Sign(tx, "sender_account", "active")
-
-    // Broadcast
-    result, _ := tx.Broadcast()
+	receipt, err := api.BroadcastTransactionSynchronous(tx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Println(receipt.TxID)
 }
 ```
 
-### Vote Operation
+## Vote
+
+Weight is in basis points: 10000 is a 100% upvote.
 
 ```go
 package main
 
 import (
-    "github.com/srbde/hive-anther/transaction"
-    "github.com/srbde/hive-anther/wallet"
-    "github.com/srbde/hive-anther/client"
+	"log"
+	"os"
+
+	"github.com/srbde/hive-anther/client"
+	"github.com/srbde/hive-anther/transaction"
 )
 
 func main() {
-    api := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	api := client.NewClient([]string{"https://api.hive.blog"}, 30)
 
-    tx := transaction.NewTransaction(api)
-
-    // Create vote operation (weight is in basis points, 10000 = 100%)
-    vote := &transaction.Vote{
-        Voter:    "your_account",
-        Author:   "post_author",
-        Permlink: "post-slug",
-        Weight:   10000, // 100% upvote
-    }
-
-    tx.AppendOp(vote)
-
-    w := wallet.NewWallet()
-    w.AddKey("your_account", "posting", "5KxxxWIFKey")
-    w.Sign(tx, "your_account", "posting")
-
-    result, _ := tx.Broadcast()
+	tx := transaction.NewTransaction(api)
+	tx.AppendOp(&transaction.Vote{
+		Voter:    "agent.smith01",
+		Author:   "agent.smith02",
+		Permlink: "example-post",
+		Weight:   10000,
+	})
+	if err := tx.Sign(os.Getenv("POSTING_KEY")); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := api.BroadcastTransactionSynchronous(tx); err != nil {
+		log.Fatal(err)
+	}
 }
 ```
 
-### Follow Operation
+## Follow
+
+`Follow`, `Unfollow` and `Ignore` return an unsigned transaction.
 
 ```go
 package main
 
 import (
-    "github.com/srbde/hive-anther/account"
-    "github.com/srbde/hive-anther/wallet"
-    "github.com/srbde/hive-anther/client"
+	"log"
+	"os"
+
+	"github.com/srbde/hive-anther/account"
+	"github.com/srbde/hive-anther/client"
 )
 
 func main() {
-    api := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	api := client.NewClient([]string{"https://api.hive.blog"}, 30)
 
-    acc := account.NewAccount("your_account", api)
-
-    // Create follow transaction
-    tx, _ := acc.Follow("account_to_follow")
-
-    // Sign and broadcast
-    w := wallet.NewWallet()
-    w.AddKey("your_account", "posting", "5KxxxWIFKey")
-    w.Sign(tx, "your_account", "posting")
-
-    result, _ := tx.Broadcast()
+	tx, err := account.NewAccount("agent.smith01", api).Follow("agent.smith02")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := tx.Sign(os.Getenv("POSTING_KEY")); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := api.BroadcastTransactionSynchronous(tx); err != nil {
+		log.Fatal(err)
+	}
 }
 ```
 
-## Environment Variables
+## Hive L2: several signers
 
-The transfer example uses the `ACTIVE_WIF` environment variable:
-
-```bash
-export ACTIVE_WIF="5Kxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
-
-**Never commit your WIF keys to version control!** Use environment variables or secure configuration files.
-
-## Error Handling
-
-The library provides custom exception types:
+Here `agent.smith01` and `agent.smith02` each send tokens in one Hive transaction. `SignMany` takes the keys for every authority the operations name. See the [README](../../README.md#hive-l2-tokens-and-nfts) for a single sender and for reading outcomes.
 
 ```go
-import "github.com/srbde/hive-anther/exceptions"
+package main
 
-// Transaction errors
-err := tx.Sign(wif)
-if err != nil {
-    // Handle transaction error
-}
+import (
+	"log"
+	"os"
 
-// Wallet errors
-err := wallet.AddKey("account", "active", wif)
-if err != nil {
-    // Handle key validation error (InvalidKeyFormatError, etc.)
-}
+	"github.com/srbde/hive-anther/client"
+	"github.com/srbde/hive-anther/l2"
+)
 
-// API errors
-_, err := api.Call("condenser_api", "get_accounts", params)
-if err != nil {
-    // Handle node error
+func main() {
+	hive := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	node, err := l2.New([]string{os.Getenv("L2_NODE_URL")}, os.Getenv("L2_CHAIN_ID"), l2.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	first, err := node.Pack("agent.smith01", l2.TransferTokens("agent.smith02", "BEE", "0.001", ""))
+	if err != nil {
+		log.Fatal(err)
+	}
+	second, err := node.Pack("agent.smith02", l2.TransferTokens("agent.smith01", "BEE", "0.001", ""))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	signed, err := l2.SignMany(hive, "",
+		[]string{os.Getenv("SMITH01_ACTIVE_WIF"), os.Getenv("SMITH02_ACTIVE_WIF")},
+		append(first, second...))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := hive.BroadcastTransactionSynchronous(signed.Transaction); err != nil {
+		log.Fatal(err)
+	}
+	log.Println(signed.ActionIDs)
 }
 ```
 
-## Key Features
+The operations succeed or fail together on Hive. The L2 node runs each action on its own, so check every action's outcome.
 
-- ✅ Multi-node failover support
-- ✅ Account data retrieval and caching
-- ✅ Voting power calculation with mana regeneration
-- ✅ Resource Credit tracking
-- ✅ Private key management with WIF validation
-- ✅ Transaction signing with ECDSA
-- ✅ Multiple operation types (Vote, Transfer, Comment, Follow, CustomJSON)
-- ✅ Proper error handling with custom exceptions
+## Hive L2: held transactions
 
-## Building Examples
-
-Build all examples:
-
-```bash
-go build -o examples/transfer ./examples
-```
-
-Build main query tool:
-
-```bash
-go build -o nectar-go
-```
-
-## API Endpoints
-
-Anther connects to public Hive nodes:
-
-- <https://api.hive.blog> (primary)
-- <https://api.syncad.com> (fallback)
-
-You can specify custom nodes when creating a client:
+Use this when the keys are held by different parties. One party prepares and signs, passes the transaction on as JSON, and the next reviews it and signs.
 
 ```go
-api := client.NewClient([]string{
-    "https://custom-node-1.hive.com",
-    "https://custom-node-2.hive.com",
-}, timeout)
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/srbde/hive-anther/client"
+	"github.com/srbde/hive-anther/crypto"
+	"github.com/srbde/hive-anther/l2"
+	"github.com/srbde/hive-anther/transaction"
+)
+
+// propose runs on agent.smith01's side.
+func propose(hive *client.Client, ops []l2.Operation) ([]byte, error) {
+	tx, err := l2.Prepare(hive, time.Hour, ops)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.AddSignature(os.Getenv("SMITH01_ACTIVE_WIF"), crypto.HiveChainID); err != nil {
+		return nil, err
+	}
+	return json.Marshal(tx)
+}
+
+// countersign runs on agent.smith02's side. The L2 chain id comes from their own settings.
+func countersign(data []byte) (*transaction.Transaction, error) {
+	tx := new(transaction.Transaction)
+	if err := json.Unmarshal(data, tx); err != nil {
+		return nil, err
+	}
+	ops, err := l2.Operations(tx, os.Getenv("L2_CHAIN_ID"))
+	if err != nil {
+		return nil, err
+	}
+	for _, op := range ops {
+		// Review this before signing: one signature approves all of it.
+		fmt.Println(op.CustomJSON.RequiredAuths, op.CustomJSON.JSON)
+	}
+	if err := tx.AddSignature(os.Getenv("SMITH02_ACTIVE_WIF"), crypto.HiveChainID); err != nil {
+		return nil, err
+	}
+	return tx, nil
+}
+
+func main() {
+	hive := client.NewClient([]string{"https://api.hive.blog"}, 30)
+	node, err := l2.New([]string{os.Getenv("L2_NODE_URL")}, os.Getenv("L2_CHAIN_ID"), l2.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	first, err := node.Pack("agent.smith01", l2.TransferTokens("agent.smith02", "BEE", "0.001", ""))
+	if err != nil {
+		log.Fatal(err)
+	}
+	second, err := node.Pack("agent.smith02", l2.TransferTokens("agent.smith01", "BEE", "0.001", ""))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	data, err := propose(hive, append(first, second...))
+	if err != nil {
+		log.Fatal(err)
+	}
+	tx, err := countersign(data)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// A transaction loaded from JSON has no API client, so broadcast through one.
+	if _, err := hive.BroadcastTransactionSynchronous(tx); err != nil {
+		log.Fatal(err)
+	}
+}
 ```
 
-## More Information
+A signed copy cannot be cancelled except by changing the signing key, so treat it as a secret.
 
-For more details on the Hive blockchain, visit:
+## Errors
 
-- <https://developers.hive.io/>
-- <https://hiveblocks.com/>
-- <https://peakd.com/>
+- `wallet.AddKey` returns `*exceptions.InvalidKeyFormatError` for a malformed WIF, and `wallet.Sign` returns `*exceptions.MissingKeyError` for a key that was never added.
+- `BroadcastTransactionSynchronous` errors match one of two values with `errors.Is`:
+  - `client.ErrBroadcastNotSent`: nothing left your process, so it is safe to retry.
+  - `client.ErrBroadcastOutcomeUnknown`: it may still be included until it expires. Look it up with `LocateTransaction` before signing a replacement.
 
-For the Python reference implementation, see:
+## Nodes
 
-- <https://github.com/hivecommunity/anther>
+Pass several nodes for failover:
+
+```go
+api := client.NewClient([]string{"https://api.hive.blog", "https://api.syncad.com"}, 30)
+```
