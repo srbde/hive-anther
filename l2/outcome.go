@@ -25,8 +25,9 @@ type Outcome int
 const (
 	// Pending: the node may not have processed the Hive block yet. Ask again.
 	Pending Outcome = iota
-	// Succeeded: recorded without errors. This does not prove it did anything;
-	// check the events for the change you expected.
+	// Succeeded: recorded without errors. This does not mean it happened: a contract
+	// can skip all or part of an action without an event or an error, as an NFT
+	// transfer or burn does. Check the events for the change you expected.
 	Succeeded
 	// Failed: recorded with errors. Some events may still have happened.
 	Failed
@@ -50,7 +51,9 @@ func (o Outcome) String() string {
 }
 
 // Outcome reports on the action with full id actionID, included in Hive block hiveBlock.
-// The Logs are set for Succeeded and Failed.
+// The Logs are set for Succeeded and Failed. Neither says how much of an action was
+// done: see the builder's comment and the Logs methods. Some actions, such as nft
+// setProperties, emit no events at all.
 //
 // Missing is only reported once the node has stored a block from a later Hive block, so on
 // a quiet chain an absent action stays Pending until other traffic arrives. Missing is

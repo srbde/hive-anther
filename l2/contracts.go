@@ -96,8 +96,11 @@ func MintNFTs(instances []NFTInstance, extra map[string]any) ([]Action, error) {
 // MaxTransfer is the most NFT instances one transfer action can move.
 const MaxTransfer = 50
 
-// TransferNFTs moves instances of one NFT, MaxTransfer to an action. Ids the sender does
-// not own are skipped without an error, so check the events.
+// TransferNFTs moves instances of one NFT, MaxTransfer to an action.
+//
+// No errors does not mean an instance moved. Without an error or an event the contract
+// skips ids that do not exist or that the sender does not own (burned ones included),
+// and delegated or soulbound instances. Check the events against the ids sent.
 func TransferNFTs(to, symbol string, ids []uint64) []Action {
 	var actions []Action
 	for chunk := range slices.Chunk(ids, MaxTransfer) {
@@ -113,9 +116,13 @@ func TransferNFTs(to, symbol string, ids []uint64) []Action {
 const MaxBurn = 50
 
 // BurnNFTs destroys instances of one NFT, MaxBurn to an action, releasing what is locked
-// in them to the sender. Ids the sender does not own, including listed ones, are skipped
-// without an error, so check the events. Each burn emits "nft" "burn", with the id as a
-// string, and a "tokens" "transferFromContract" for each locked token.
+// in them to the sender. Each burn emits "nft" "burn", and a "tokens"
+// "transferFromContract" for each locked token.
+//
+// No errors does not mean an instance was burned. Without an error or an event the
+// contract skips ids that do not exist or that the sender does not own (burned and listed
+// ones included), and delegated instances, even while an undelegation is pending. Check
+// the events against the ids sent.
 func BurnNFTs(symbol string, ids []uint64) []Action {
 	var actions []Action
 	for chunk := range slices.Chunk(ids, MaxBurn) {
@@ -145,7 +152,9 @@ const MaxEdit = 50
 // an authorized editor of every property named, and a read-only property can be set only
 // once. One wrong property name, type or permission rejects the whole action; a missing id
 // is reported in Logs.Errors and the rest are edited. Ownership is not checked, so listed
-// and burned instances can be edited too.
+// instances can be edited too. So can burned ones before Hive block 113200000; from then
+// they are refused with an error. Like transfers and burns, it needs the active key, which
+// Pack asks for; before Hive block 113039500 the posting key was accepted.
 //
 // The contract emits no events: Logs are empty on success. Read the nft contract's
 // <symbol>instances table to confirm, and the action's payload to follow edits.
