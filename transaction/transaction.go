@@ -82,8 +82,16 @@ func (tx *Transaction) Sign(wif string) error {
 }
 
 // SignWithChainID signs the transaction with a private key in WIF format and a custom chain ID.
+//
+// A reference block or expiration that is not set (RefBlockPrefix or Expiration is zero)
+// is fetched through API before signing; whatever is already set is kept. A RefBlockNum of
+// zero is a real value.
 func (tx *Transaction) SignWithChainID(wif string, chainID string) error {
-	if tx.RefBlockNum == 0 || tx.RefBlockPrefix == 0 {
+	if tx.RefBlockPrefix == 0 || tx.Expiration.IsZero() {
+		// Filling these in would change what the existing signatures cover.
+		if len(tx.Signatures) > 0 {
+			return errors.New("transaction is signed but has no reference block or expiration")
+		}
 		if tx.API == nil {
 			return errors.New("API not configured to get block params")
 		}
@@ -278,7 +286,7 @@ func (tx *Transaction) Bytes() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// setBlockParams gets the reference block number and prefix from the blockchain.
+// setBlockParams fills in whichever of the reference block and the expiration is unset.
 func (tx *Transaction) setBlockParams() error {
 	props, err := tx.API.GetDynamicGlobalProperties()
 	if err != nil {
@@ -289,8 +297,6 @@ func (tx *Transaction) setBlockParams() error {
 	if !ok {
 		return errors.New("invalid head_block_number")
 	}
-
-	tx.RefBlockNum = uint16(int(headBlockNumber-3) & 0xffff)
 
 	blockNum := int(headBlockNumber) - 2
 	blockResp, err := tx.API.Call("block_api", "get_block", map[string]any{"block_num": blockNum})
@@ -313,7 +319,13 @@ func (tx *Transaction) setBlockParams() error {
 		return err
 	}
 
-	tx.RefBlockPrefix = uint32(prevBytes[4]) | uint32(prevBytes[5])<<8 | uint32(prevBytes[6])<<16 | uint32(prevBytes[7])<<24
+	if tx.RefBlockPrefix == 0 {
+		tx.RefBlockNum = uint16(int(headBlockNumber-3) & 0xffff)
+		tx.RefBlockPrefix = uint32(prevBytes[4]) | uint32(prevBytes[5])<<8 | uint32(prevBytes[6])<<16 | uint32(prevBytes[7])<<24
+	}
+	if !tx.Expiration.IsZero() {
+		return nil
+	}
 
 	headBlockTime, ok := props["time"].(string)
 	if !ok {
