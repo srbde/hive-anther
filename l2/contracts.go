@@ -52,8 +52,10 @@ const MaxIssue = 10
 
 // IssueNFTs creates up to MaxIssue instances. It can partly succeed: count the NFTs in
 // Logs.IssuedNFTs, not the request. An instance to "null" is refused: before Hive block
-// 113200000 the chain accepts one, and whatever is locked in it is lost. extra adds payload keys, which the contract ignores
-// and the chain keeps, such as an order id.
+// 113200000 the chain accepts one, and whatever is locked in it is lost. Also refused is a
+// LockTokens quantity that fails ValidateQuantity: the contract reads "0x10" as 16.
+// extra adds payload keys, which the contract ignores and the chain keeps, such as an
+// order id.
 func IssueNFTs(instances []NFTInstance, extra map[string]any) (Action, error) {
 	if len(instances) == 0 || len(instances) > MaxIssue {
 		return Action{}, fmt.Errorf("l2: issueMultiple takes 1 to %d instances", MaxIssue)
@@ -62,6 +64,11 @@ func IssueNFTs(instances []NFTInstance, extra map[string]any) (Action, error) {
 		// The contract trims and lowercases the name before using it.
 		if strings.EqualFold(strings.TrimSpace(in.To), "null") {
 			return Action{}, fmt.Errorf("l2: instance %d: cannot issue an NFT to null", i)
+		}
+		for symbol, quantity := range in.LockTokens {
+			if err := ValidateQuantity(quantity); err != nil {
+				return Action{}, fmt.Errorf("l2: instance %d: lock %s: %w", i, symbol, err)
+			}
 		}
 	}
 	p := map[string]any{}

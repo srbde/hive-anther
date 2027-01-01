@@ -65,6 +65,20 @@ func TestNFTsAreNotIssuedToNull(t *testing.T) {
 	}
 }
 
+func TestLockTokenQuantitiesAreChecked(t *testing.T) {
+	card := func(q string) []NFTInstance {
+		return []NFTInstance{{Symbol: "CARD", To: "alice", FeeSymbol: "BEE", LockTokens: map[string]string{"ABC": q}}}
+	}
+	if _, err := IssueNFTs(card("1.0"), nil); err != nil {
+		t.Error(err)
+	}
+	for _, q := range []string{"", "0", "0x10", "1e1", " 1"} {
+		if _, err := MintNFTs(card(q), nil); err == nil {
+			t.Errorf("%q accepted", q)
+		}
+	}
+}
+
 func TestPackSplitsAtTheByteLimit(t *testing.T) {
 	actions := make([]Action, 300)
 	for i := range actions {
