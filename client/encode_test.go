@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,5 +61,32 @@ func TestRequestsUnescapeMarshaledTransaction(t *testing.T) {
 	}
 	if want := `"memo":"<&>` + "\u2028" + ` \\u003c"`; !strings.Contains(body, want) {
 		t.Errorf("sent %s", body)
+	}
+}
+
+func TestRequestsRefuseWhatHivedWouldMisread(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request was sent")
+	}))
+	t.Cleanup(server.Close)
+	c := NewClient([]string{server.URL}, 5)
+
+	for _, memo := range []string{"a\x00", "\x01", "\b", "\f", "\x1f", "\\\x1b", "\xff"} {
+		tx := transaction.NewTransaction(c)
+		tx.RefBlockPrefix, tx.Expiration = 1, time.Unix(1735689600, 0)
+		tx.AppendOp(&transaction.Transfer{From: "a", To: "b", Amount: "0.001 HIVE", Memo: memo})
+		tx.Signatures = []string{"00"}
+
+		if _, err := tx.Broadcast(); err == nil || !strings.Contains(err.Error(), "hived would misread") {
+			t.Errorf("%q: Call: %v", memo, err)
+		}
+		_, err := c.BroadcastTransactionSynchronous(tx)
+		if !errors.Is(err, ErrBroadcastNotSent) || !strings.Contains(err.Error(), "hived would misread") {
+			t.Errorf("%q: synchronous broadcast: %v", memo, err)
+		}
+	}
+	// Text that only looks like an escape, and what has a short escape hived knows.
+	if _, err := encodeRequest("\\u0001 \\b \t\r\n \x7f \ufffd"); err != nil {
+		t.Error(err)
 	}
 }
