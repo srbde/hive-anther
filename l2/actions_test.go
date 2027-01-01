@@ -49,7 +49,7 @@ func TestBurnTokens(t *testing.T) {
 }
 
 func TestNFTsAreNotIssuedToNull(t *testing.T) {
-	for _, to := range []string{"null", "NULL", " Null "} {
+	for _, to := range []string{"null", "NULL", " Null ", "\ufeffnull", "null\ufeff"} {
 		instances := make([]NFTInstance, MaxIssue+1)
 		for i := range instances {
 			instances[i] = NFTInstance{Symbol: "CARD", To: "alice", FeeSymbol: "BEE"}

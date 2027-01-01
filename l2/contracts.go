@@ -63,7 +63,7 @@ func IssueNFTs(instances []NFTInstance, extra map[string]any) (Action, error) {
 	}
 	for i, in := range instances {
 		// The contract trims and lowercases the name before using it.
-		if strings.EqualFold(strings.TrimSpace(in.To), "null") {
+		if strings.EqualFold(jsTrim(in.To), "null") {
 			return Action{}, fmt.Errorf("l2: instance %d: cannot issue an NFT to null", i)
 		}
 		for symbol, quantity := range in.LockTokens {
