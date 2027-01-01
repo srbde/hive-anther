@@ -140,7 +140,7 @@ func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*
 	if err != nil {
 		return nil, &BroadcastError{Kind: ErrBroadcastNotSent, Cause: err}
 	}
-	jsonPayload, err := json.Marshal(payload)
+	jsonPayload, err := encodeRequest(payload)
 	if err != nil {
 		return nil, &BroadcastError{Kind: ErrBroadcastNotSent, Cause: err}
 	}

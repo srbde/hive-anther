@@ -1,0 +1,43 @@
+package client
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/srbde/hive-anther/transaction"
+)
+
+// hived misreads \u escapes, so what can be sent literally must be.
+func TestRequestsAvoidUnicodeEscapes(t *testing.T) {
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	t.Cleanup(server.Close)
+	c := NewClient([]string{server.URL}, 5)
+
+	tx := transaction.NewTransaction(c)
+	tx.RefBlockPrefix, tx.Expiration = 1, time.Unix(1735689600, 0)
+	tx.AppendOp(&transaction.Transfer{From: "a", To: "b", Amount: "0.001 HIVE", Memo: "<&>\u2028\u2029 \\u2028 é"})
+	tx.Signatures = []string{"00"}
+	const want = `"memo":"<&>` + "\u2028\u2029" + ` \\u2028 é"`
+
+	if _, err := tx.Broadcast(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, want) {
+		t.Errorf("Call sent %s", body)
+	}
+	body = ""
+	// The empty result is not a confirmation; only what was sent matters here.
+	_, _ = c.BroadcastTransactionSynchronous(tx)
+	if !strings.Contains(body, want) {
+		t.Errorf("synchronous broadcast sent %s", body)
+	}
+}

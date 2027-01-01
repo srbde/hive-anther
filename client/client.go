@@ -228,7 +228,7 @@ func (c *Client) Call(api string, method string, params any) (any, error) {
 				return nil, err
 			}
 
-			jsonPayload, err := json.Marshal(payload)
+			jsonPayload, err := encodeRequest(payload)
 			if err != nil {
 				return nil, err
 			}
