@@ -3,6 +3,7 @@ package transaction
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,17 @@ func TestMarshalRefuses(t *testing.T) {
 		if data, err := json.Marshal(tx); err == nil {
 			t.Errorf("%s: saved %s", name, data)
 		}
+	}
+}
+
+func TestBroadcastLoadedTransaction(t *testing.T) {
+	var tx Transaction
+	const saved = `{"ref_block_num":1,"ref_block_prefix":2,"expiration":"2026-03-04T05:06:07",` +
+		`"operations":[],"extensions":[],"signatures":["%s"]}`
+	if err := json.Unmarshal(fmt.Appendf(nil, saved, strings.Repeat("1f", 65)), &tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Broadcast(); err == nil {
+		t.Error("broadcast without an API succeeded")
 	}
 }

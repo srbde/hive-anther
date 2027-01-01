@@ -198,6 +198,10 @@ func (tx *Transaction) Broadcast() (any, error) {
 	if len(tx.Signatures) == 0 {
 		return nil, errors.New("transaction is not signed")
 	}
+	// A transaction loaded from JSON has none.
+	if tx.API == nil {
+		return nil, errors.New("API not configured to broadcast")
+	}
 
 	txID, err := tx.ID()
 	if err != nil {
