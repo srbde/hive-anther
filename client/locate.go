@@ -7,8 +7,12 @@ import (
 	"strings"
 )
 
-// ErrTransactionNotFound means the node knows of no block holding the transaction. It is
-// not final: the transaction may still be pending, or be sent again, until it expires.
+// ErrTransactionNotFound means the node asked knows of no block holding the transaction.
+// On its own this is not final: the transaction may still be pending, or be sent again,
+// until it expires. It shows that the transaction will never be included only if that node
+// has the full account history and its last irreversible block is later than the
+// transaction's expiration, which this package does not check. Confirm on a second node
+// before acting on it in a way that would be costly to get wrong, such as paying again.
 var ErrTransactionNotFound = errors.New("transaction not found in any block")
 
 // TransactionLocation is where in the chain a transaction is.
