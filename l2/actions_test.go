@@ -48,6 +48,23 @@ func TestBurnTokens(t *testing.T) {
 	}
 }
 
+func TestNFTsAreNotIssuedToNull(t *testing.T) {
+	for _, to := range []string{"null", "NULL", " Null "} {
+		instances := make([]NFTInstance, MaxIssue+1)
+		for i := range instances {
+			instances[i] = NFTInstance{Symbol: "CARD", To: "alice", FeeSymbol: "BEE"}
+		}
+		instances[MaxIssue].To = to
+		if _, err := IssueNFTs(instances[MaxIssue:], nil); err == nil {
+			t.Errorf("IssueNFTs to %q", to)
+		}
+		// Nothing is built, even when an earlier chunk was fine.
+		if actions, err := MintNFTs(instances, nil); err == nil || actions != nil {
+			t.Errorf("MintNFTs to %q: %v", to, actions)
+		}
+	}
+}
+
 func TestPackSplitsAtTheByteLimit(t *testing.T) {
 	actions := make([]Action, 300)
 	for i := range actions {
