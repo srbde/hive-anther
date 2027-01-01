@@ -50,31 +50,8 @@ func Sign(api transaction.RPCClient, hiveChainID, wif string, ops []Operation) (
 // repeated signature. Which keys an account needs is not looked up, so a missing key is
 // reported by Hive at broadcast, and an extra one is signed with too (Hive accepts it).
 func SignMany(api transaction.RPCClient, hiveChainID string, wifs []string, ops []Operation) (*Signed, error) {
-	if len(ops) == 0 {
-		return nil, errors.New("l2: at least one operation is required")
-	}
-	count := map[string]int{}
-	for i, op := range ops {
-		if op.CustomJSON == nil {
-			return nil, fmt.Errorf("l2: operation %d has nil CustomJSON", i)
-		}
-		active, posting := op.CustomJSON.RequiredAuths, op.CustomJSON.RequiredPostingAuths
-		// Hive reads each list as a sorted set, so any other order would not match the
-		// signature.
-		if !sortedSet(active) || !sortedSet(posting) {
-			return nil, fmt.Errorf("l2: operation %d: required auths must be sorted, without repeats", i)
-		}
-		accounts := slices.Concat(active, posting)
-		if len(accounts) == 0 {
-			return nil, fmt.Errorf("l2: operation %d names no account", i)
-		}
-		slices.Sort(accounts)
-		// An operation counts once against every account it names.
-		for _, account := range slices.Compact(accounts) {
-			if count[account]++; count[account] > MaxOpsPerBlock {
-				return nil, fmt.Errorf("l2: more than %d operations for %s", MaxOpsPerBlock, account)
-			}
-		}
+	if _, err := checkOps(ops); err != nil {
+		return nil, err
 	}
 
 	var keys []string
@@ -97,15 +74,55 @@ func SignMany(api transaction.RPCClient, hiveChainID string, wifs []string, ops 
 	if err != nil {
 		return nil, err
 	}
-	unsigned, err := signed.Transaction.Bytes()
-	if err != nil {
-		return nil, fmt.Errorf("l2: transaction size: %w", err)
-	}
-	// The signatures follow as a count and 65 bytes each.
-	if size := len(unsigned) + 1 + 65*len(keys); size > maxTransactionBytes {
-		return nil, fmt.Errorf("l2: transaction is %d bytes; the limit is %d", size, maxTransactionBytes)
+	if err := checkSize(signed.Transaction, len(keys)); err != nil {
+		return nil, err
 	}
 	return signed, nil
+}
+
+// checkOps applies Hive's rules to the operations of one transaction and returns the
+// number of accounts they name.
+func checkOps(ops []Operation) (int, error) {
+	if len(ops) == 0 {
+		return 0, errors.New("l2: at least one operation is required")
+	}
+	count := map[string]int{}
+	for i, op := range ops {
+		if op.CustomJSON == nil {
+			return 0, fmt.Errorf("l2: operation %d has nil CustomJSON", i)
+		}
+		active, posting := op.CustomJSON.RequiredAuths, op.CustomJSON.RequiredPostingAuths
+		// Hive reads each list as a sorted set, so any other order would not match the
+		// signature.
+		if !sortedSet(active) || !sortedSet(posting) {
+			return 0, fmt.Errorf("l2: operation %d: required auths must be sorted, without repeats", i)
+		}
+		accounts := slices.Concat(active, posting)
+		if len(accounts) == 0 {
+			return 0, fmt.Errorf("l2: operation %d names no account", i)
+		}
+		slices.Sort(accounts)
+		// An operation counts once against every account it names.
+		for _, account := range slices.Compact(accounts) {
+			if count[account]++; count[account] > MaxOpsPerBlock {
+				return 0, fmt.Errorf("l2: more than %d operations for %s", MaxOpsPerBlock, account)
+			}
+		}
+	}
+	return len(count), nil
+}
+
+// checkSize checks that tx still fits in a Hive block once it carries this many signatures.
+func checkSize(tx *transaction.Transaction, signatures int) error {
+	unsigned, err := tx.Bytes()
+	if err != nil {
+		return fmt.Errorf("l2: transaction size: %w", err)
+	}
+	// The signatures follow as a count and 65 bytes each.
+	if size := len(unsigned) + 1 + 65*signatures; size > maxTransactionBytes {
+		return fmt.Errorf("l2: transaction is %d bytes; the limit is %d", size, maxTransactionBytes)
+	}
+	return nil
 }
 
 func sortedSet(names []string) bool {
