@@ -238,7 +238,7 @@ func (tx *Transaction) toDict() map[string]any {
 	return map[string]any{
 		"ref_block_num":    tx.RefBlockNum,
 		"ref_block_prefix": tx.RefBlockPrefix,
-		"expiration":       tx.Expiration.UTC().Format("2006-01-02T15:04:05"),
+		"expiration":       tx.Expiration.UTC().Format(timeFormat),
 		"operations":       ops,
 		"extensions":       []any{},
 		"signatures":       tx.Signatures,
@@ -337,7 +337,7 @@ func (tx *Transaction) setBlockParams() error {
 		return errors.New("invalid time")
 	}
 
-	expiration, err := time.Parse("2006-01-02T15:04:05", headBlockTime)
+	expiration, err := time.Parse(timeFormat, headBlockTime)
 	if err != nil {
 		return err
 	}
