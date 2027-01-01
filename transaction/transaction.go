@@ -230,7 +230,7 @@ func (tx *Transaction) toDict() map[string]any {
 	return map[string]any{
 		"ref_block_num":    tx.RefBlockNum,
 		"ref_block_prefix": tx.RefBlockPrefix,
-		"expiration":       tx.Expiration.Format("2006-01-02T15:04:05"),
+		"expiration":       tx.Expiration.UTC().Format("2006-01-02T15:04:05"),
 		"operations":       ops,
 		"extensions":       []any{},
 		"signatures":       tx.Signatures,
@@ -606,7 +606,7 @@ func TransactionFromBytes(data []byte) (*Transaction, error) {
 	if err := binary.Read(r, binary.LittleEndian, &expSeconds); err != nil {
 		return nil, fmt.Errorf("reading expiration: %w", err)
 	}
-	expiration := time.Unix(int64(expSeconds), 0)
+	expiration := time.Unix(int64(expSeconds), 0).UTC()
 
 	opsCount, err := deserializeVarint(r)
 	if err != nil {
