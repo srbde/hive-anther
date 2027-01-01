@@ -712,27 +712,58 @@ func TestBroadcastTransactionSynchronous(t *testing.T) {
 		}
 	})
 
-	t.Run("duplicate after earlier node reached is confirmed", func(t *testing.T) {
-		first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusBadGateway)
+	// duplicateNode refuses every broadcast as a duplicate, and holds the transaction in
+	// block 77 if included is set.
+	duplicateNode := func(included bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			response := map[string]any{"jsonrpc": "2.0", "id": 1}
+			switch {
+			case request.Method != "account_history_api.get_transaction":
+				response["error"] = map[string]any{"code": -32000, "message": "Duplicate transaction check failed"}
+			case included:
+				response["result"] = map[string]any{"transaction_id": txID, "block_num": 77, "transaction_num": 3}
+			default:
+				response["error"] = map[string]any{"code": -32003, "message": "Assert Exception: Unknown Transaction " + txID}
+			}
+			_ = json.NewEncoder(w).Encode(response)
 		}))
-		defer first.Close()
-		second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      1,
-				"error":   map[string]any{"code": -32000, "message": "Duplicate transaction check failed"},
-			})
-		}))
-		defer second.Close()
+	}
+	badGateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer badGateway.Close()
 
-		c := NewClient([]string{first.URL, second.URL}, 2)
+	t.Run("duplicate of a pending transaction is not success", func(t *testing.T) {
+		pending := duplicateNode(false)
+		defer pending.Close()
+
+		c := NewClient([]string{badGateway.URL, pending.URL}, 2)
 		receipt, err := c.BroadcastTransactionSynchronous(tx)
-		if err != nil {
-			t.Fatalf("expected duplicate after earlier node to confirm, got: %v", err)
+		if receipt != nil || !errors.Is(err, ErrBroadcastOutcomeUnknown) {
+			t.Fatalf("expected ErrBroadcastOutcomeUnknown, got %+v, %v", receipt, err)
 		}
-		if receipt.TxID != txID {
-			t.Fatalf("unexpected txID: %s", receipt.TxID)
+		// Not ErrTransactionNotFound, which could be taken to mean it is safe to send anew.
+		if errors.Is(err, ErrTransactionNotFound) || !strings.Contains(err.Error(), "duplicate") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("duplicate of an included transaction is confirmed", func(t *testing.T) {
+		included := duplicateNode(true)
+		defer included.Close()
+
+		for _, nodes := range [][]string{{included.URL}, {badGateway.URL, included.URL}} {
+			receipt, err := NewClient(nodes, 2).BroadcastTransactionSynchronous(tx)
+			if err != nil {
+				t.Fatalf("expected the located transaction to confirm, got: %v", err)
+			}
+			if receipt.TxID != txID || receipt.BlockNum == nil || *receipt.BlockNum != 77 || receipt.TrxNum == nil || *receipt.TrxNum != 3 {
+				t.Fatalf("unexpected receipt: %+v", receipt)
+			}
 		}
 	})
 }
