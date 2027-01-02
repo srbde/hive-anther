@@ -82,8 +82,16 @@ func (tx *Transaction) Sign(wif string) error {
 }
 
 // SignWithChainID signs the transaction with a private key in WIF format and a custom chain ID.
+//
+// A reference block or expiration that is not set (RefBlockPrefix or Expiration is zero)
+// is fetched through API before signing; whatever is already set is kept. A RefBlockNum of
+// zero is a real value.
 func (tx *Transaction) SignWithChainID(wif string, chainID string) error {
-	if tx.RefBlockNum == 0 || tx.RefBlockPrefix == 0 {
+	if tx.RefBlockPrefix == 0 || tx.Expiration.IsZero() {
+		// Filling these in would change what the existing signatures cover.
+		if len(tx.Signatures) > 0 {
+			return errors.New("transaction is signed but has no reference block or expiration")
+		}
 		if tx.API == nil {
 			return errors.New("API not configured to get block params")
 		}
@@ -190,6 +198,10 @@ func (tx *Transaction) Broadcast() (any, error) {
 	if len(tx.Signatures) == 0 {
 		return nil, errors.New("transaction is not signed")
 	}
+	// A transaction loaded from JSON has none.
+	if tx.API == nil {
+		return nil, errors.New("API not configured to broadcast")
+	}
 
 	txID, err := tx.ID()
 	if err != nil {
@@ -230,7 +242,7 @@ func (tx *Transaction) toDict() map[string]any {
 	return map[string]any{
 		"ref_block_num":    tx.RefBlockNum,
 		"ref_block_prefix": tx.RefBlockPrefix,
-		"expiration":       tx.Expiration.Format("2006-01-02T15:04:05"),
+		"expiration":       tx.Expiration.UTC().Format(timeFormat),
 		"operations":       ops,
 		"extensions":       []any{},
 		"signatures":       tx.Signatures,
@@ -278,7 +290,7 @@ func (tx *Transaction) Bytes() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// setBlockParams gets the reference block number and prefix from the blockchain.
+// setBlockParams fills in whichever of the reference block and the expiration is unset.
 func (tx *Transaction) setBlockParams() error {
 	props, err := tx.API.GetDynamicGlobalProperties()
 	if err != nil {
@@ -290,15 +302,15 @@ func (tx *Transaction) setBlockParams() error {
 		return errors.New("invalid head_block_number")
 	}
 
-	tx.RefBlockNum = uint16(int(headBlockNumber-3) & 0xffff)
-
 	blockNum := int(headBlockNumber) - 2
 	blockResp, err := tx.API.Call("block_api", "get_block", map[string]any{"block_num": blockNum})
 	if err != nil {
 		return err
 	}
 
-	block, ok := blockResp.(map[string]any)["block"].(map[string]any)
+	// A failed assertion leaves the map nil, and reading from a nil map is safe.
+	result, _ := blockResp.(map[string]any)
+	block, ok := result["block"].(map[string]any)
 	if !ok {
 		return errors.New("invalid block response")
 	}
@@ -312,15 +324,24 @@ func (tx *Transaction) setBlockParams() error {
 	if err != nil {
 		return err
 	}
+	if len(prevBytes) < 8 {
+		return errors.New("invalid previous block")
+	}
 
-	tx.RefBlockPrefix = uint32(prevBytes[4]) | uint32(prevBytes[5])<<8 | uint32(prevBytes[6])<<16 | uint32(prevBytes[7])<<24
+	if tx.RefBlockPrefix == 0 {
+		tx.RefBlockNum = uint16(int(headBlockNumber-3) & 0xffff)
+		tx.RefBlockPrefix = uint32(prevBytes[4]) | uint32(prevBytes[5])<<8 | uint32(prevBytes[6])<<16 | uint32(prevBytes[7])<<24
+	}
+	if !tx.Expiration.IsZero() {
+		return nil
+	}
 
 	headBlockTime, ok := props["time"].(string)
 	if !ok {
 		return errors.New("invalid time")
 	}
 
-	expiration, err := time.Parse("2006-01-02T15:04:05", headBlockTime)
+	expiration, err := time.Parse(timeFormat, headBlockTime)
 	if err != nil {
 		return err
 	}
@@ -606,7 +627,7 @@ func TransactionFromBytes(data []byte) (*Transaction, error) {
 	if err := binary.Read(r, binary.LittleEndian, &expSeconds); err != nil {
 		return nil, fmt.Errorf("reading expiration: %w", err)
 	}
-	expiration := time.Unix(int64(expSeconds), 0)
+	expiration := time.Unix(int64(expSeconds), 0).UTC()
 
 	opsCount, err := deserializeVarint(r)
 	if err != nil {

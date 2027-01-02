@@ -228,7 +228,7 @@ func (c *Client) Call(api string, method string, params any) (any, error) {
 				return nil, err
 			}
 
-			jsonPayload, err := json.Marshal(payload)
+			jsonPayload, err := encodeRequest(payload)
 			if err != nil {
 				return nil, err
 			}
@@ -334,7 +334,11 @@ func (c *Client) GetDynamicGlobalProperties() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resp.(map[string]any), nil
+	props, ok := resp.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid dynamic global properties response")
+	}
+	return props, nil
 }
 
 // StreamingMode controls whether head block or last irreversible block is followed

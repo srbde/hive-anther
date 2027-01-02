@@ -219,10 +219,21 @@ Package client provides a JSON\-RPC client to interact with Hive blockchain node
 
 ## Index
 
+- [Constants](<#constants>)
+- [Variables](<#variables>)
+- [func NewHTTPClient\(timeout, connectTimeout time.Duration\) \*http.Client](<#NewHTTPClient>)
+- [func ValidateNodeURLs\(nodes \[\]string, allowInsecure bool\) error](<#ValidateNodeURLs>)
+- [type BroadcastError](<#BroadcastError>)
+  - [func \(e \*BroadcastError\) Error\(\) string](<#BroadcastError.Error>)
+  - [func \(e \*BroadcastError\) Is\(target error\) bool](<#BroadcastError.Is>)
+  - [func \(e \*BroadcastError\) Unwrap\(\) error](<#BroadcastError.Unwrap>)
+- [type BroadcastReceipt](<#BroadcastReceipt>)
 - [type Client](<#Client>)
   - [func NewClient\(nodes \[\]string, timeout int\) \*Client](<#NewClient>)
+  - [func NewClientWithOptions\(nodes \[\]string, opts ClientOptions\) \(\*Client, error\)](<#NewClientWithOptions>)
   - [func \(c \*Client\) BroadcastComment\(author, permlink, parentAuthor, parentPermlink, title, body, jsonMetadata string, wif string\) \(any, error\)](<#Client.BroadcastComment>)
   - [func \(c \*Client\) BroadcastCustomJSON\(id, jsonString string, requiredPostingAuths \[\]string, wif string\) \(any, error\)](<#Client.BroadcastCustomJSON>)
+  - [func \(c \*Client\) BroadcastTransactionSynchronous\(tx \*transaction.Transaction\) \(\*BroadcastReceipt, error\)](<#Client.BroadcastTransactionSynchronous>)
   - [func \(c \*Client\) BroadcastTransfer\(from, to, amount, memo string, wif string\) \(any, error\)](<#Client.BroadcastTransfer>)
   - [func \(c \*Client\) BroadcastVote\(voter, author, permlink string, weight int16, wif string\) \(any, error\)](<#Client.BroadcastVote>)
   - [func \(c \*Client\) BuildPayload\(api string, method string, params any\) \(map\[string\]any, error\)](<#Client.BuildPayload>)
@@ -254,20 +265,127 @@ Package client provides a JSON\-RPC client to interact with Hive blockchain node
   - [func \(c \*Client\) GetRCParams\(\) \(map\[string\]any, error\)](<#Client.GetRCParams>)
   - [func \(c \*Client\) GetRCPool\(\) \(map\[string\]any, error\)](<#Client.GetRCPool>)
   - [func \(c \*Client\) GetRankedPosts\(sort string, startAuthor string, startPermlink string, limit uint32, tag string\) \(\[\]map\[string\]any, error\)](<#Client.GetRankedPosts>)
+  - [func \(c \*Client\) GetSavingsWithdrawFrom\(account string\) \(\[\]\*types.SavingsWithdraw, error\)](<#Client.GetSavingsWithdrawFrom>)
   - [func \(c \*Client\) GetTransaction\(trxID string\) \(any, error\)](<#Client.GetTransaction>)
   - [func \(c \*Client\) GetUnreadNotifications\(account string, limit uint32\) \(\[\]map\[string\]any, error\)](<#Client.GetUnreadNotifications>)
   - [func \(c \*Client\) GetUnreadNotificationsCount\(account string\) \(int, error\)](<#Client.GetUnreadNotificationsCount>)
   - [func \(c \*Client\) GetVestingDelegations\(delegator string, start string, limit uint32\) \(\[\]\*types.VestingDelegation, error\)](<#Client.GetVestingDelegations>)
+  - [func \(c \*Client\) GetWithdrawRoutes\(account, routeType string\) \(\[\]\*types.WithdrawRoute, error\)](<#Client.GetWithdrawRoutes>)
   - [func \(c \*Client\) ListCommunities\(last string, limit uint32, query string\) \(\[\]map\[string\]any, error\)](<#Client.ListCommunities>)
+  - [func \(c \*Client\) LocateTransaction\(txID string\) \(\*TransactionLocation, error\)](<#Client.LocateTransaction>)
   - [func \(c \*Client\) RotateNode\(\) string](<#Client.RotateNode>)
   - [func \(c \*Client\) StreamBlocks\(ctx context.Context, startBlock uint32, mode StreamingMode\) \(\<\-chan \*types.Block, \<\-chan error\)](<#Client.StreamBlocks>)
   - [func \(c \*Client\) StreamOperations\(ctx context.Context, startBlock uint32, mode StreamingMode, filter \[\]string\) \(\<\-chan \*types.AppliedOperation, \<\-chan error\)](<#Client.StreamOperations>)
   - [func \(c \*Client\) VestsToHP\(vests float64\) \(float64, error\)](<#Client.VestsToHP>)
+- [type ClientOptions](<#ClientOptions>)
 - [type StreamingMode](<#StreamingMode>)
+- [type TransactionLocation](<#TransactionLocation>)
 
+
+## Constants
+
+<a name="DefaultMaxResponseBytes"></a>DefaultMaxResponseBytes caps a single JSON\-RPC response body \(32 MiB, enough for a 200\-block batch\).
+
+```go
+const DefaultMaxResponseBytes int64 = 32 * 1024 * 1024
+```
+
+## Variables
+
+<a name="ErrBroadcastNotSent"></a>
+
+```go
+var (
+    // ErrBroadcastNotSent indicates the transaction never left this process and is safe to retry.
+    ErrBroadcastNotSent = errors.New("broadcast not sent")
+    // ErrBroadcastOutcomeUnknown indicates the signed transaction may have been sent to at least
+    // one node, so the caller must treat it as potentially included until it expires.
+    ErrBroadcastOutcomeUnknown = errors.New("broadcast outcome unknown")
+)
+```
+
+<a name="ErrTransactionNotFound"></a>ErrTransactionNotFound means the node asked knows of no block holding the transaction. On its own this is not final: the transaction may still be pending, or be sent again, until it expires. It shows that the transaction will never be included only if that node has the full account history and its last irreversible block is later than the transaction's expiration, which this package does not check. Confirm on a second node before acting on it in a way that would be costly to get wrong, such as paying again.
+
+```go
+var ErrTransactionNotFound = errors.New("transaction not found in any block")
+```
+
+<a name="NewHTTPClient"></a>
+## func [NewHTTPClient](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L81>)
+
+```go
+func NewHTTPClient(timeout, connectTimeout time.Duration) *http.Client
+```
+
+NewHTTPClient builds an \*http.Client with redirects disabled and optional timeouts.
+
+<a name="ValidateNodeURLs"></a>
+## func [ValidateNodeURLs](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L57>)
+
+```go
+func ValidateNodeURLs(nodes []string, allowInsecure bool) error
+```
+
+ValidateNodeURLs checks node URLs: https is always accepted; plain http is only accepted for loopback hosts unless allowInsecure is true; any other scheme or unparseable URL is rejected.
+
+<a name="BroadcastError"></a>
+## type [BroadcastError](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L35-L39>)
+
+BroadcastError distinguishes pre\-send failures \(ErrBroadcastNotSent\) from post\-send uncertainty \(ErrBroadcastOutcomeUnknown\).
+
+```go
+type BroadcastError struct {
+    Kind   error
+    Detail string
+    Cause  error
+}
+```
+
+<a name="BroadcastError.Error"></a>
+### func \(\*BroadcastError\) [Error](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L41>)
+
+```go
+func (e *BroadcastError) Error() string
+```
+
+
+
+<a name="BroadcastError.Is"></a>
+### func \(\*BroadcastError\) [Is](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L55>)
+
+```go
+func (e *BroadcastError) Is(target error) bool
+```
+
+
+
+<a name="BroadcastError.Unwrap"></a>
+### func \(\*BroadcastError\) [Unwrap](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L48>)
+
+```go
+func (e *BroadcastError) Unwrap() error
+```
+
+
+
+<a name="BroadcastReceipt"></a>
+## type [BroadcastReceipt](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L24-L31>)
+
+BroadcastReceipt is returned when a node confirms a synchronous broadcast.
+
+```go
+type BroadcastReceipt struct {
+    // TxID is the local transaction id (first 20 bytes of SHA-256 of unsigned bytes, hex).
+    TxID string
+    // BlockNum is the block that included the transaction, when reported by the node.
+    BlockNum *uint64
+    // TrxNum is the index of the transaction inside that block, when reported by the node.
+    TrxNum *uint64
+}
+```
 
 <a name="Client"></a>
-## type [Client](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L20-L26>)
+## type [Client](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L35-L43>)
 
 Client is a JSON\-RPC client for interacting with Hive nodes.
 
@@ -276,21 +394,32 @@ type Client struct {
     Nodes            []string
     Timeout          int
     CurrentNodeIndex int
+    MaxResponseBytes int64
+    UserAgent        string
     // contains filtered or unexported fields
 }
 ```
 
 <a name="NewClient"></a>
-### func [NewClient](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L29>)
+### func [NewClient](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L127>)
 
 ```go
 func NewClient(nodes []string, timeout int) *Client
 ```
 
-NewClient creates a new Client.
+NewClient creates a new Client with redirects disabled and a 32 MiB response body cap.
+
+<a name="NewClientWithOptions"></a>
+### func [NewClientWithOptions](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L104>)
+
+```go
+func NewClientWithOptions(nodes []string, opts ClientOptions) (*Client, error)
+```
+
+NewClientWithOptions creates a validated Client with explicit hardening options.
 
 <a name="Client.BroadcastComment"></a>
-### func \(\*Client\) [BroadcastComment](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L38>)
+### func \(\*Client\) [BroadcastComment](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L266>)
 
 ```go
 func (c *Client) BroadcastComment(author, permlink, parentAuthor, parentPermlink, title, body, jsonMetadata string, wif string) (any, error)
@@ -299,7 +428,7 @@ func (c *Client) BroadcastComment(author, permlink, parentAuthor, parentPermlink
 BroadcastComment creates, signs, and broadcasts a comment \(post or reply\) transaction.
 
 <a name="Client.BroadcastCustomJSON"></a>
-### func \(\*Client\) [BroadcastCustomJSON](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L56>)
+### func \(\*Client\) [BroadcastCustomJSON](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L284>)
 
 ```go
 func (c *Client) BroadcastCustomJSON(id, jsonString string, requiredPostingAuths []string, wif string) (any, error)
@@ -307,8 +436,23 @@ func (c *Client) BroadcastCustomJSON(id, jsonString string, requiredPostingAuths
 
 BroadcastCustomJSON creates, signs, and broadcasts a custom JSON transaction using posting authority.
 
+<a name="Client.BroadcastTransactionSynchronous"></a>
+### func \(\*Client\) [BroadcastTransactionSynchronous](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L123>)
+
+```go
+func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*BroadcastReceipt, error)
+```
+
+BroadcastTransactionSynchronous broadcasts tx using condenser\_api.broadcast\_transaction\_synchronous in a single pass over configured nodes \(no retry rounds\).
+
+Success is reported only when a node confirms this exact tx id \(and expired \!= true\), and the same signed payload is then relayed to a second node in the background.
+
+A "duplicate transaction" RPC error is not a confirmation, since a node also answers it for a transaction that is only pending. If no node confirms and one reported a duplicate, the id is looked up with LocateTransaction, and success is reported only if a block holds it.
+
+Pre\-send failures return an error matching ErrBroadcastNotSent; every failure after the transaction may have left the process returns an error matching ErrBroadcastOutcomeUnknown.
+
 <a name="Client.BroadcastTransfer"></a>
-### func \(\*Client\) [BroadcastTransfer](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L23>)
+### func \(\*Client\) [BroadcastTransfer](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L251>)
 
 ```go
 func (c *Client) BroadcastTransfer(from, to, amount, memo string, wif string) (any, error)
@@ -317,7 +461,7 @@ func (c *Client) BroadcastTransfer(from, to, amount, memo string, wif string) (a
 BroadcastTransfer creates, signs, and broadcasts a transfer transaction.
 
 <a name="Client.BroadcastVote"></a>
-### func \(\*Client\) [BroadcastVote](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L8>)
+### func \(\*Client\) [BroadcastVote](<https://github.com/srbde/hive-anther/blob/main/client/broadcast.go#L236>)
 
 ```go
 func (c *Client) BroadcastVote(voter, author, permlink string, weight int16, wif string) (any, error)
@@ -326,7 +470,7 @@ func (c *Client) BroadcastVote(voter, author, permlink string, weight int16, wif
 BroadcastVote creates, signs, and broadcasts a vote transaction.
 
 <a name="Client.BuildPayload"></a>
-### func \(\*Client\) [BuildPayload](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L81>)
+### func \(\*Client\) [BuildPayload](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L199>)
 
 ```go
 func (c *Client) BuildPayload(api string, method string, params any) (map[string]any, error)
@@ -353,7 +497,7 @@ func (c *Client) CalculateVPMana(accountData *types.AccountData) float64
 CalculateVPMana calculates the real\-time Voting Power percentage of an account.
 
 <a name="Client.Call"></a>
-### func \(\*Client\) [Call](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L101>)
+### func \(\*Client\) [Call](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L219>)
 
 ```go
 func (c *Client) Call(api string, method string, params any) (any, error)
@@ -398,7 +542,7 @@ func (c *Client) GetAccounts(accounts []string) ([]*types.AccountData, error)
 GetAccounts fetches details for a list of account names.
 
 <a name="Client.GetBlock"></a>
-### func \(\*Client\) [GetBlock](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L250>)
+### func \(\*Client\) [GetBlock](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L375>)
 
 ```go
 func (c *Client) GetBlock(blockNum uint32) (*types.Block, error)
@@ -416,7 +560,7 @@ func (c *Client) GetBlockHeader(blockNum uint32) (*types.BlockHeader, error)
 GetBlockHeader returns the block header for a specific block.
 
 <a name="Client.GetBlockRange"></a>
-### func \(\*Client\) [GetBlockRange](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L270>)
+### func \(\*Client\) [GetBlockRange](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L395>)
 
 ```go
 func (c *Client) GetBlockRange(startingBlockNum uint32, count uint32) ([]*types.Block, error)
@@ -470,7 +614,7 @@ func (c *Client) GetCurrentMedianHistoryPrice() (*types.Price, error)
 GetCurrentMedianHistoryPrice returns the current median history price for HIVE/HBD.
 
 <a name="Client.GetCurrentNode"></a>
-### func \(\*Client\) [GetCurrentNode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L53>)
+### func \(\*Client\) [GetCurrentNode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L171>)
 
 ```go
 func (c *Client) GetCurrentNode() string
@@ -488,7 +632,7 @@ func (c *Client) GetDiscussion(author string, permlink string) (map[string]any, 
 GetDiscussion retrieves the full discussion thread for a post.
 
 <a name="Client.GetDynamicGlobalProperties"></a>
-### func \(\*Client\) [GetDynamicGlobalProperties](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L211>)
+### func \(\*Client\) [GetDynamicGlobalProperties](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L332>)
 
 ```go
 func (c *Client) GetDynamicGlobalProperties() (map[string]any, error)
@@ -497,7 +641,7 @@ func (c *Client) GetDynamicGlobalProperties() (map[string]any, error)
 GetDynamicGlobalProperties gets the dynamic global properties of the Hive blockchain.
 
 <a name="Client.GetDynamicGlobalPropertiesStruct"></a>
-### func \(\*Client\) [GetDynamicGlobalPropertiesStruct](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L228>)
+### func \(\*Client\) [GetDynamicGlobalPropertiesStruct](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L353>)
 
 ```go
 func (c *Client) GetDynamicGlobalPropertiesStruct() (*types.DynamicGlobalProperties, error)
@@ -524,7 +668,7 @@ func (c *Client) GetKeyReferences(keys []string) ([]string, error)
 GetKeyReferences returns the account names associated with the given public keys.
 
 <a name="Client.GetNextNode"></a>
-### func \(\*Client\) [GetNextNode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L41>)
+### func \(\*Client\) [GetNextNode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L159>)
 
 ```go
 func (c *Client) GetNextNode() string
@@ -533,7 +677,7 @@ func (c *Client) GetNextNode() string
 GetNextNode gets the next available node from the list \(legacy round\-robin helper\).
 
 <a name="Client.GetOpsInBlock"></a>
-### func \(\*Client\) [GetOpsInBlock](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L314>)
+### func \(\*Client\) [GetOpsInBlock](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L439>)
 
 ```go
 func (c *Client) GetOpsInBlock(blockNum uint32, onlyVirtual bool) ([]*types.AppliedOperation, error)
@@ -542,7 +686,7 @@ func (c *Client) GetOpsInBlock(blockNum uint32, onlyVirtual bool) ([]*types.Appl
 GetOpsInBlock fetches applied operations in a block.
 
 <a name="Client.GetOpsInBlockRange"></a>
-### func \(\*Client\) [GetOpsInBlockRange](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L340>)
+### func \(\*Client\) [GetOpsInBlockRange](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L465>)
 
 ```go
 func (c *Client) GetOpsInBlockRange(startingBlockNum uint32, count uint32) ([]*types.AppliedOperation, error)
@@ -586,8 +730,17 @@ func (c *Client) GetRankedPosts(sort string, startAuthor string, startPermlink s
 
 GetRankedPosts retrieves ranked posts from the Hivemind bridge API.
 
+<a name="Client.GetSavingsWithdrawFrom"></a>
+### func \(\*Client\) [GetSavingsWithdrawFrom](<https://github.com/srbde/hive-anther/blob/main/client/database.go#L219>)
+
+```go
+func (c *Client) GetSavingsWithdrawFrom(account string) ([]*types.SavingsWithdraw, error)
+```
+
+GetSavingsWithdrawFrom returns pending savings withdrawals initiated from an account.
+
 <a name="Client.GetTransaction"></a>
-### func \(\*Client\) [GetTransaction](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L245>)
+### func \(\*Client\) [GetTransaction](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L370>)
 
 ```go
 func (c *Client) GetTransaction(trxID string) (any, error)
@@ -622,6 +775,15 @@ func (c *Client) GetVestingDelegations(delegator string, start string, limit uin
 
 GetVestingDelegations returns active vesting delegations for an account. The limit parameter cannot exceed 1000.
 
+<a name="Client.GetWithdrawRoutes"></a>
+### func \(\*Client\) [GetWithdrawRoutes](<https://github.com/srbde/hive-anther/blob/main/client/database.go#L199>)
+
+```go
+func (c *Client) GetWithdrawRoutes(account, routeType string) ([]*types.WithdrawRoute, error)
+```
+
+GetWithdrawRoutes returns withdraw vesting routes for an account \(routeType: "outgoing", "incoming", or "all"\).
+
 <a name="Client.ListCommunities"></a>
 ### func \(\*Client\) [ListCommunities](<https://github.com/srbde/hive-anther/blob/main/client/social.go#L122>)
 
@@ -631,8 +793,19 @@ func (c *Client) ListCommunities(last string, limit uint32, query string) ([]map
 
 ListCommunities retrieves a list of communities.
 
+<a name="Client.LocateTransaction"></a>
+### func \(\*Client\) [LocateTransaction](<https://github.com/srbde/hive-anther/blob/main/client/locate.go#L30>)
+
+```go
+func (c *Client) LocateTransaction(txID string) (*TransactionLocation, error)
+```
+
+LocateTransaction finds the block holding a transaction, reversible blocks included, so the block can still be forked out until it is irreversible. It returns an error matching ErrTransactionNotFound if there is none. The node must serve account\_history\_api.
+
+This is the way to learn what became of a broadcast whose outcome is unknown: a "duplicate transaction" error does not show that a transaction reached a block.
+
 <a name="Client.RotateNode"></a>
-### func \(\*Client\) [RotateNode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L66>)
+### func \(\*Client\) [RotateNode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L184>)
 
 ```go
 func (c *Client) RotateNode() string
@@ -641,7 +814,7 @@ func (c *Client) RotateNode() string
 RotateNode advances the client to the next node in the list and returns it.
 
 <a name="Client.StreamBlocks"></a>
-### func \(\*Client\) [StreamBlocks](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L376>)
+### func \(\*Client\) [StreamBlocks](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L501>)
 
 ```go
 func (c *Client) StreamBlocks(ctx context.Context, startBlock uint32, mode StreamingMode) (<-chan *types.Block, <-chan error)
@@ -650,7 +823,7 @@ func (c *Client) StreamBlocks(ctx context.Context, startBlock uint32, mode Strea
 StreamBlocks streams blocks starting from startBlock \(or latest/irreversible if 0\) indefinitely.
 
 <a name="Client.StreamOperations"></a>
-### func \(\*Client\) [StreamOperations](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L472>)
+### func \(\*Client\) [StreamOperations](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L597>)
 
 ```go
 func (c *Client) StreamOperations(ctx context.Context, startBlock uint32, mode StreamingMode, filter []string) (<-chan *types.AppliedOperation, <-chan error)
@@ -667,8 +840,24 @@ func (c *Client) VestsToHP(vests float64) (float64, error)
 
 VestsToHP converts a VESTS value to Hive Power \(HP\) based on current global properties.
 
+<a name="ClientOptions"></a>
+## type [ClientOptions](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L25-L32>)
+
+ClientOptions configures a Client created with NewClientWithOptions.
+
+```go
+type ClientOptions struct {
+    Timeout          time.Duration
+    ConnectTimeout   time.Duration
+    UserAgent        string
+    MaxResponseBytes int64
+    // RequireHTTPS rejects plain-http nodes other than loopback hosts.
+    RequireHTTPS bool
+}
+```
+
 <a name="StreamingMode"></a>
-## type [StreamingMode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L220>)
+## type [StreamingMode](<https://github.com/srbde/hive-anther/blob/main/client/client.go#L345>)
 
 StreamingMode controls whether head block or last irreversible block is followed
 
@@ -685,6 +874,18 @@ const (
 )
 ```
 
+<a name="TransactionLocation"></a>
+## type [TransactionLocation](<https://github.com/srbde/hive-anther/blob/main/client/locate.go#L19-L22>)
+
+TransactionLocation is where in the chain a transaction is.
+
+```go
+type TransactionLocation struct {
+    BlockNum uint64
+    TrxNum   uint64 // index within the block
+}
+```
+
 # crypto
 
 ```go
@@ -696,7 +897,10 @@ import "github.com/srbde/hive-anther/crypto"
 - [Constants](<#constants>)
 - [func Base58Decode\(input string\) \[\]byte](<#Base58Decode>)
 - [func Base58Encode\(input \[\]byte\) string](<#Base58Encode>)
+- [func DecodePublicKey\(pubKey string\) \(\[\]byte, error\)](<#DecodePublicKey>)
 - [func DecodeWIF\(wif string\) \(\[\]byte, error\)](<#DecodeWIF>)
+- [func IsCanonicalSignature\(sig \[\]byte\) bool](<#IsCanonicalSignature>)
+- [func PublicKeyFromBytes\(privKeyBytes \[\]byte\) \(string, error\)](<#PublicKeyFromBytes>)
 - [func RecoverKeyFromSignature\(signatureHex string, digest \[\]byte\) \(string, error\)](<#RecoverKeyFromSignature>)
 - [func SignTransactionBytes\(txBytes \[\]byte, wif string\) \(string, error\)](<#SignTransactionBytes>)
 - [func SignTransactionBytesWithChainID\(txBytes \[\]byte, wif string, chainID string\) \(string, error\)](<#SignTransactionBytesWithChainID>)
@@ -731,8 +935,17 @@ func Base58Encode(input []byte) string
 
 Base58Encode encodes a byte slice into a Base58 string.
 
+<a name="DecodePublicKey"></a>
+## func [DecodePublicKey](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L230>)
+
+```go
+func DecodePublicKey(pubKey string) ([]byte, error)
+```
+
+DecodePublicKey decodes a Hive public key string \("STM..." or "TST...", or unprefixed Base58\) into its 33\-byte compressed secp256k1 public key after verifying its 4\-byte RIPEMD\-160 checksum.
+
 <a name="DecodeWIF"></a>
-## func [DecodeWIF](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L196>)
+## func [DecodeWIF](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L261>)
 
 ```go
 func DecodeWIF(wif string) ([]byte, error)
@@ -740,8 +953,26 @@ func DecodeWIF(wif string) ([]byte, error)
 
 DecodeWIF decodes a private key in WIF format and returns the raw 32\-byte private key.
 
+<a name="IsCanonicalSignature"></a>
+## func [IsCanonicalSignature](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L30>)
+
+```go
+func IsCanonicalSignature(sig []byte) bool
+```
+
+IsCanonicalSignature reports whether a 65\-byte compact secp256k1 signature satisfies Graphene/Hive's canonical signature rule: both r and s must have their top bit clear and no redundant leading zero byte. Hive nodes reject signatures that violate this rule.
+
+<a name="PublicKeyFromBytes"></a>
+## func [PublicKeyFromBytes](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L211>)
+
+```go
+func PublicKeyFromBytes(privKeyBytes []byte) (string, error)
+```
+
+PublicKeyFromBytes derives the Hive\-formatted public key \("STM..."\) from a raw 32\-byte private key.
+
 <a name="RecoverKeyFromSignature"></a>
-## func [RecoverKeyFromSignature](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L150>)
+## func [RecoverKeyFromSignature](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L170>)
 
 ```go
 func RecoverKeyFromSignature(signatureHex string, digest []byte) (string, error)
@@ -759,7 +990,7 @@ func SignTransactionBytes(txBytes []byte, wif string) (string, error)
 SignTransactionBytes signs transaction bytes with a private WIF key and the default chain ID.
 
 <a name="SignTransactionBytesWithChainID"></a>
-## func [SignTransactionBytesWithChainID](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L25>)
+## func [SignTransactionBytesWithChainID](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L120>)
 
 ```go
 func SignTransactionBytesWithChainID(txBytes []byte, wif string, chainID string) (string, error)
@@ -768,7 +999,7 @@ func SignTransactionBytesWithChainID(txBytes []byte, wif string, chainID string)
 SignTransactionBytesWithChainID signs transaction bytes with a private WIF key and a custom chain ID.
 
 <a name="SignTransactionHex"></a>
-## func [SignTransactionHex](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L76>)
+## func [SignTransactionHex](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L134>)
 
 ```go
 func SignTransactionHex(txHex string, wif string) (string, error)
@@ -777,7 +1008,7 @@ func SignTransactionHex(txHex string, wif string) (string, error)
 SignTransactionHex signs a transaction hex string for the Hive blockchain using the default chain ID.
 
 <a name="SignTransactionHexWithChainID"></a>
-## func [SignTransactionHexWithChainID](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L81>)
+## func [SignTransactionHexWithChainID](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L139>)
 
 ```go
 func SignTransactionHexWithChainID(txHex string, wif string, chainID string) (string, error)
@@ -786,7 +1017,7 @@ func SignTransactionHexWithChainID(txHex string, wif string, chainID string) (st
 SignTransactionHexWithChainID signs a transaction hex string with the provided chain ID.
 
 <a name="WIFToPublicKey"></a>
-## func [WIFToPublicKey](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L182>)
+## func [WIFToPublicKey](<https://github.com/srbde/hive-anther/blob/main/crypto/signature.go#L202>)
 
 ```go
 func WIFToPublicKey(wif string) (string, error)
@@ -967,6 +1198,7 @@ import "github.com/srbde/hive-anther/haf"
 
 ## Index
 
+- [Constants](<#constants>)
 - [type Client](<#Client>)
   - [func DefaultClient\(\) \(\*Client, error\)](<#DefaultClient>)
   - [func NewClient\(api string, timeout time.Duration\) \(\*Client, error\)](<#NewClient>)
@@ -975,19 +1207,32 @@ import "github.com/srbde/hive-anther/haf"
 - [type ReputationResult](<#ReputationResult>)
 
 
+## Constants
+
+<a name="DefaultMaxResponseBytes"></a>
+
+```go
+const (
+
+    // DefaultMaxResponseBytes caps a single HAF response body (32 MiB).
+    DefaultMaxResponseBytes int64 = 32 * 1024 * 1024
+)
+```
+
 <a name="Client"></a>
-## type [Client](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L26-L29>)
+## type [Client](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L31-L35>)
 
 Client is an HTTP client for interacting with Hive Account Framework \(HAF\) endpoints.
 
 ```go
 type Client struct {
+    MaxResponseBytes int64
     // contains filtered or unexported fields
 }
 ```
 
 <a name="DefaultClient"></a>
-### func [DefaultClient](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L61>)
+### func [DefaultClient](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L81>)
 
 ```go
 func DefaultClient() (*Client, error)
@@ -996,16 +1241,16 @@ func DefaultClient() (*Client, error)
 DefaultClient returns a singleton HAF client configured with the default endpoint list.
 
 <a name="NewClient"></a>
-### func [NewClient](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L34>)
+### func [NewClient](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L41>)
 
 ```go
 func NewClient(api string, timeout time.Duration) (*Client, error)
 ```
 
-NewClient constructs a new HAF client using the provided base API URL and timeout. When api is empty the first default HAF endpoint is used. A non\-positive timeout results in the library default timeout of 30 seconds being applied.
+NewClient constructs a new HAF client using the provided base API URL and timeout. When api is empty the first default HAF endpoint is used. A non\-positive timeout results in the library default timeout of 30 seconds being applied. Redirects are never followed and response bodies are capped at DefaultMaxResponseBytes.
 
 <a name="Client.AccountBalances"></a>
-### func \(\*Client\) [AccountBalances](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L116>)
+### func \(\*Client\) [AccountBalances](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L136>)
 
 ```go
 func (c *Client) AccountBalances(account string) (map[string]any, error)
@@ -1014,7 +1259,7 @@ func (c *Client) AccountBalances(account string) (map[string]any, error)
 AccountBalances retrieves balance information for an account via the HAF balance API.
 
 <a name="Client.Reputation"></a>
-### func \(\*Client\) [Reputation](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L75>)
+### func \(\*Client\) [Reputation](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L95>)
 
 ```go
 func (c *Client) Reputation(account string) (*ReputationResult, error)
@@ -1023,7 +1268,7 @@ func (c *Client) Reputation(account string) (*ReputationResult, error)
 Reputation fetches the reputation information for a single Hive account.
 
 <a name="ReputationResult"></a>
-## type [ReputationResult](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L69-L72>)
+## type [ReputationResult](<https://github.com/srbde/hive-anther/blob/main/haf/haf.go#L89-L92>)
 
 ReputationResult represents the structured reputation payload returned by HAF.
 
@@ -1033,6 +1278,838 @@ type ReputationResult struct {
     Reputation int64
 }
 ```
+
+# l2
+
+```go
+import "github.com/srbde/hive-anther/l2"
+```
+
+Package l2 reads Hive L2 contract\-protocol nodes: blocks, transactions and contract tables.
+
+Nothing is defaulted: the caller names both the node URLs and the L2 chain id.
+
+## Index
+
+- [Constants](<#constants>)
+- [Variables](<#variables>)
+- [func ActionID\(hiveTxID string, opIndex, opCount, actionIndex, actionCount int\) string](<#ActionID>)
+- [func ActionIDs\(hiveTxID string, ops \[\]Operation\) \[\]string](<#ActionIDs>)
+- [func Prepare\(api transaction.RPCClient, expireIn time.Duration, ops \[\]Operation\) \(\*transaction.Transaction, error\)](<#Prepare>)
+- [func ValidateQuantity\(q string\) error](<#ValidateQuantity>)
+- [type Action](<#Action>)
+  - [func BurnNFTs\(symbol string, ids \[\]uint64\) \[\]Action](<#BurnNFTs>)
+  - [func BurnTokens\(symbol, quantity, memo string\) \(Action, error\)](<#BurnTokens>)
+  - [func IssueNFTs\(instances \[\]NFTInstance, extra map\[string\]any\) \(Action, error\)](<#IssueNFTs>)
+  - [func IssueTokens\(to, symbol, quantity string\) Action](<#IssueTokens>)
+  - [func MintNFTs\(instances \[\]NFTInstance, extra map\[string\]any\) \(\[\]Action, error\)](<#MintNFTs>)
+  - [func SetNFTProperties\(symbol string, edits \[\]NFTEdit\) \[\]Action](<#SetNFTProperties>)
+  - [func TransferNFTs\(to, symbol string, ids \[\]uint64\) \[\]Action](<#TransferNFTs>)
+  - [func TransferTokens\(to, symbol, quantity, memo string\) Action](<#TransferTokens>)
+- [type Block](<#Block>)
+  - [func \(b \*Block\) UnmarshalJSON\(data \[\]byte\) error](<#Block.UnmarshalJSON>)
+- [type BurnedNFT](<#BurnedNFT>)
+  - [func \(n \*BurnedNFT\) UnmarshalJSON\(data \[\]byte\) error](<#BurnedNFT.UnmarshalJSON>)
+- [type Client](<#Client>)
+  - [func New\(nodes \[\]string, chainID string, opts Options\) \(\*Client, error\)](<#New>)
+  - [func \(c \*Client\) Block\(ctx context.Context, number uint64\) \(\*Block, error\)](<#Client.Block>)
+  - [func \(c \*Client\) BlockRange\(ctx context.Context, start uint64, count int\) \(\[\]Block, error\)](<#Client.BlockRange>)
+  - [func \(c \*Client\) ChainID\(\) string](<#Client.ChainID>)
+  - [func \(c \*Client\) CheckChain\(ctx context.Context\) error](<#Client.CheckChain>)
+  - [func \(c \*Client\) Find\(ctx context.Context, t Table, q Query, opts FindOptions\) \(\[\]json.RawMessage, error\)](<#Client.Find>)
+  - [func \(c \*Client\) FindAll\(ctx context.Context, t Table, q Query\) \(\[\]json.RawMessage, error\)](<#Client.FindAll>)
+  - [func \(c \*Client\) FindOne\(ctx context.Context, t Table, q Query, out any\) \(bool, error\)](<#Client.FindOne>)
+  - [func \(c \*Client\) Outcome\(ctx context.Context, actionID string, hiveBlock uint64\) \(Outcome, Logs, error\)](<#Client.Outcome>)
+  - [func \(c \*Client\) Pack\(account string, actions ...Action\) \(\[\]Operation, error\)](<#Client.Pack>)
+  - [func \(c \*Client\) Status\(ctx context.Context\) \(\*Status, error\)](<#Client.Status>)
+  - [func \(c \*Client\) Transaction\(ctx context.Context, id string\) \(\[\]Transaction, error\)](<#Client.Transaction>)
+- [type Event](<#Event>)
+- [type FindOptions](<#FindOptions>)
+- [type Index](<#Index>)
+- [type IssuedNFT](<#IssuedNFT>)
+- [type Logs](<#Logs>)
+  - [func \(l Logs\) BurnedNFTs\(\) \(\[\]BurnedNFT, error\)](<#Logs.BurnedNFTs>)
+  - [func \(l Logs\) IssuedNFTs\(\) \(\[\]IssuedNFT, error\)](<#Logs.IssuedNFTs>)
+  - [func \(l Logs\) Moved\(from, to, symbol, quantity string\) bool](<#Logs.Moved>)
+  - [func \(l Logs\) TransferredNFTs\(\) \(\[\]TransferredNFT, error\)](<#Logs.TransferredNFTs>)
+- [type NFTEdit](<#NFTEdit>)
+- [type NFTInstance](<#NFTInstance>)
+- [type NFTSet](<#NFTSet>)
+  - [func \(n \*NFTSet\) UnmarshalJSON\(data \[\]byte\) error](<#NFTSet.UnmarshalJSON>)
+- [type Operation](<#Operation>)
+  - [func Operations\(tx \*transaction.Transaction, l2ChainID string\) \(\[\]Operation, error\)](<#Operations>)
+- [type Options](<#Options>)
+- [type Outcome](<#Outcome>)
+  - [func \(o Outcome\) String\(\) string](<#Outcome.String>)
+- [type Query](<#Query>)
+- [type RPCError](<#RPCError>)
+  - [func \(e \*RPCError\) Error\(\) string](<#RPCError.Error>)
+- [type Signed](<#Signed>)
+  - [func Sign\(api transaction.RPCClient, hiveChainID, wif string, ops \[\]Operation\) \(\*Signed, error\)](<#Sign>)
+  - [func SignMany\(api transaction.RPCClient, hiveChainID string, wifs \[\]string, ops \[\]Operation\) \(\*Signed, error\)](<#SignMany>)
+- [type Status](<#Status>)
+- [type Table](<#Table>)
+- [type Transaction](<#Transaction>)
+  - [func \(t Transaction\) Logs\(\) \(Logs, error\)](<#Transaction.Logs>)
+  - [func \(t Transaction\) Payload\(out any\) error](<#Transaction.Payload>)
+- [type TransferredNFT](<#TransferredNFT>)
+  - [func \(n \*TransferredNFT\) UnmarshalJSON\(data \[\]byte\) error](<#TransferredNFT.UnmarshalJSON>)
+
+
+## Constants
+
+<a name="MaxLimit"></a>
+
+```go
+const (
+    // MaxLimit is the most rows one Find can return.
+    MaxLimit = 1000
+    // MaxOffset is the largest offset a node accepts.
+    MaxOffset = 100000
+)
+```
+
+<a name="MaxBlockRange"></a>MaxBlockRange is the most blocks one BlockRange call can return.
+
+```go
+const MaxBlockRange = 1000
+```
+
+<a name="MaxBurn"></a>MaxBurn is the most NFT instances one burn action can destroy.
+
+```go
+const MaxBurn = 50
+```
+
+<a name="MaxEdit"></a>MaxEdit is the most instances one setProperties action can change.
+
+```go
+const MaxEdit = 50
+```
+
+<a name="MaxIssue"></a>MaxIssue is the most instances one issueMultiple action can create.
+
+```go
+const MaxIssue = 10
+```
+
+<a name="MaxJSONBytes"></a>MaxJSONBytes is the most JSON one custom\_json operation can carry.
+
+```go
+const MaxJSONBytes = 8192
+```
+
+<a name="MaxOpsPerBlock"></a>MaxOpsPerBlock is Hive's limit on custom\_json operations from one account in one block, across all of its transactions.
+
+```go
+const MaxOpsPerBlock = 5
+```
+
+<a name="MaxTransfer"></a>MaxTransfer is the most NFT instances one transfer action can move.
+
+```go
+const MaxTransfer = 50
+```
+
+## Variables
+
+<a name="ErrNoTable"></a>ErrNoTable is returned when the node has no such contract table.
+
+```go
+var ErrNoTable = errors.New("l2: no such table")
+```
+
+<a name="ActionID"></a>
+## func [ActionID](<https://github.com/srbde/hive-anther/blob/main/l2/outcome.go#L11>)
+
+```go
+func ActionID(hiveTxID string, opIndex, opCount, actionIndex, actionCount int) string
+```
+
+ActionID is the id the node gives one action. opIndex and opCount describe the operation's place in its Hive transaction; actionIndex and actionCount describe the action's place in that operation's JSON.
+
+<a name="ActionIDs"></a>
+## func [ActionIDs](<https://github.com/srbde/hive-anther/blob/main/l2/actions.go#L104>)
+
+```go
+func ActionIDs(hiveTxID string, ops []Operation) []string
+```
+
+ActionIDs lists the ids of every action in a sent Hive transaction, in order. ops must be all of the transaction's operations.
+
+<a name="Prepare"></a>
+## func [Prepare](<https://github.com/srbde/hive-anther/blob/main/l2/held.go#L35>)
+
+```go
+func Prepare(api transaction.RPCClient, expireIn time.Duration, ops []Operation) (*transaction.Transaction, error)
+```
+
+Prepare puts the operations into one unsigned Hive transaction that will be held while it is signed, with SignMany's checks on the operations. It lives for expireIn, up to transaction.MaxExpireIn. Each party then calls AddSignature on it with their own key and Hive chain id, passing it on as JSON \(json.Marshal and json.Unmarshal\), and anyone broadcasts it once it has enough signatures. Where it is kept meanwhile is up to the caller.
+
+Hive takes at most 65280 bytes, signatures included. Prepare cannot know how many keys will sign, and leaves room for one per account named: each further one, as for an account whose authority needs several keys, adds 65 bytes. Near the limit, signatures can therefore make a transaction too large to broadcast, so leave that much spare.
+
+Who receives one should check it with Operations, then review every operation and the raw L2 JSON in it before signing, taking both chain ids from their own configuration: a signature approves all of it together.
+
+A signed copy cannot be cancelled except by changing the signing key, so treat it as a secret. A node keeps it pending for at most an hour, so it may need sending again, and a "duplicate" error does not prove it is in a block: see transaction.Transaction.Prepare.
+
+<a name="ValidateQuantity"></a>
+## func [ValidateQuantity](<https://github.com/srbde/hive-anther/blob/main/l2/quantity.go#L17>)
+
+```go
+func ValidateQuantity(q string) error
+```
+
+ValidateQuantity checks that q is a token quantity every contract reads the same way: an unsigned decimal above zero, such as "5", "1.0" or "0.001". Signs, spaces, exponents, other bases, ".5", "5." and "01" are refused. It does not know the token's precision.
+
+The chain does not refuse all of these everywhere: some actions still read "0x10" as 16. The tokens contract's transfer also takes "01", but its issue does not.
+
+<a name="Action"></a>
+## type [Action](<https://github.com/srbde/hive-anther/blob/main/l2/actions.go#L14-L18>)
+
+Action is one contract call.
+
+```go
+type Action struct {
+    ContractName    string `json:"contractName"`
+    ContractAction  string `json:"contractAction"`
+    ContractPayload any    `json:"contractPayload"` // must encode as a JSON object
+}
+```
+
+<a name="BurnNFTs"></a>
+### func [BurnNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L127>)
+
+```go
+func BurnNFTs(symbol string, ids []uint64) []Action
+```
+
+BurnNFTs destroys instances of one NFT, MaxBurn to an action, releasing what is locked in them to the sender. Each burn emits "nft" "burn", and a "tokens" "transferFromContract" for each locked token.
+
+No errors does not mean an instance was burned. Without an error or an event the contract skips ids that do not exist or that the sender does not own \(burned and listed ones included\), and delegated instances, even while an undelegation is pending. Compare Logs.BurnedNFTs with the ids sent.
+
+<a name="BurnTokens"></a>
+### func [BurnTokens](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L27>)
+
+```go
+func BurnTokens(symbol, quantity, memo string) (Action, error)
+```
+
+BurnTokens destroys tokens of the sender's, lowering the supply. The tokens contract has no burn action: this is a transfer to "null". It cannot be undone.
+
+<a name="IssueNFTs"></a>
+### func [IssueNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L60>)
+
+```go
+func IssueNFTs(instances []NFTInstance, extra map[string]any) (Action, error)
+```
+
+IssueNFTs creates up to MaxIssue instances. It can partly succeed: count the NFTs in Logs.IssuedNFTs, not the request. An instance to "null" is refused: before Hive block 113200000 the chain accepts one, and whatever is locked in it is lost. Also refused is a LockTokens quantity that fails ValidateQuantity: the contract reads "0x10" as 16. extra adds payload keys, which the contract ignores and the chain keeps, such as an order id.
+
+<a name="IssueTokens"></a>
+### func [IssueTokens](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L35>)
+
+```go
+func IssueTokens(to, symbol, quantity string) Action
+```
+
+IssueTokens creates tokens; only the token's issuer can.
+
+<a name="MintNFTs"></a>
+### func [MintNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L85>)
+
+```go
+func MintNFTs(instances []NFTInstance, extra map[string]any) ([]Action, error)
+```
+
+MintNFTs splits any number of instances into issueMultiple actions, each carrying extra. Pack puts them together: 50 small instances fit in one operation.
+
+<a name="SetNFTProperties"></a>
+### func [SetNFTProperties](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L162>)
+
+```go
+func SetNFTProperties(symbol string, edits []NFTEdit) []Action
+```
+
+SetNFTProperties edits instances of one NFT, MaxEdit to an action. The sender must be an authorized editor of every property named, and a read\-only property can be set only once. One wrong property name, type or permission rejects the whole action; a missing id is reported in Logs.Errors and the rest are edited. Ownership is not checked, so listed instances can be edited too. So can burned ones before Hive block 113200000; from then they are refused with an error. Like transfers and burns, it needs the active key, which Pack asks for; before Hive block 113039500 the posting key was accepted.
+
+The contract emits no events: Logs are empty on success. Read the nft contract's \<symbol\>instances table to confirm, and the action's payload to follow edits.
+
+<a name="TransferNFTs"></a>
+### func [TransferNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L105>)
+
+```go
+func TransferNFTs(to, symbol string, ids []uint64) []Action
+```
+
+TransferNFTs moves instances of one NFT, MaxTransfer to an action.
+
+No errors does not mean an instance moved. Without an error or an event the contract skips ids that do not exist or that the sender does not own \(burned ones included\), and delegated or soulbound instances. Compare Logs.TransferredNFTs with the ids sent.
+
+<a name="TransferTokens"></a>
+### func [TransferTokens](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L17>)
+
+```go
+func TransferTokens(to, symbol, quantity, memo string) Action
+```
+
+TransferTokens sends tokens. A transfer to "null" burns them.
+
+<a name="Block"></a>
+## type [Block](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L28-L38>)
+
+Block is an L2 block. L2 and Hive block numbers differ: a Hive block with nothing in it for this chain produces no L2 block.
+
+```go
+type Block struct {
+    BlockNumber         uint64          `json:"blockNumber"`
+    RefHiveBlockNumber  uint64          `json:"refHiveBlockNumber"`
+    RefHiveBlockID      string          `json:"refHiveBlockId"`
+    Timestamp           string          `json:"timestamp"` // UTC, without a zone suffix
+    Hash                string          `json:"hash"`
+    PreviousHash        string          `json:"previousHash"`
+    Transactions        []Transaction   `json:"transactions"`
+    VirtualTransactions []Transaction   `json:"virtualTransactions"`
+    Raw                 json.RawMessage `json:"-"` // the block as the node sent it, for archiving
+}
+```
+
+<a name="Block.UnmarshalJSON"></a>
+### func \(\*Block\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L41>)
+
+```go
+func (b *Block) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON decodes the block and keeps the original bytes in Raw.
+
+<a name="BurnedNFT"></a>
+## type [BurnedNFT](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L261-L268>)
+
+BurnedNFT is one instance destroyed, as reported by an nft burn event.
+
+```go
+type BurnedNFT struct {
+    ID             uint64            `json:"id"`
+    Symbol         string            `json:"symbol"`
+    Account        string            `json:"account"` // who burned it and received what was locked
+    OwnedBy        string            `json:"ownedBy"` // "u" for a user, "c" for a contract
+    UnlockedTokens map[string]string `json:"unlockedTokens"`
+    UnlockedNFTs   []NFTSet          `json:"unlockedNfts"`
+}
+```
+
+<a name="BurnedNFT.UnmarshalJSON"></a>
+### func \(\*BurnedNFT\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L271>)
+
+```go
+func (n *BurnedNFT) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON decodes the event's data.
+
+<a name="Client"></a>
+## type [Client](<https://github.com/srbde/hive-anther/blob/main/l2/client.go#L29-L36>)
+
+Client reads from one or more nodes of a single L2 chain. It is safe for concurrent use.
+
+```go
+type Client struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a name="New"></a>
+### func [New](<https://github.com/srbde/hive-anther/blob/main/l2/client.go#L39>)
+
+```go
+func New(nodes []string, chainID string, opts Options) (*Client, error)
+```
+
+New returns a Client. Node URLs must be https, or http on a loopback host.
+
+<a name="Client.Block"></a>
+### func \(\*Client\) [Block](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L116>)
+
+```go
+func (c *Client) Block(ctx context.Context, number uint64) (*Block, error)
+```
+
+Block returns the block, or nil if the node does not have it yet.
+
+<a name="Client.BlockRange"></a>
+### func \(\*Client\) [BlockRange](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L127>)
+
+```go
+func (c *Client) BlockRange(ctx context.Context, start uint64, count int) ([]Block, error)
+```
+
+BlockRange returns up to count blocks from start, stopping at the head. Many nodes disable the range method; it then fetches one block at a time.
+
+<a name="Client.ChainID"></a>
+### func \(\*Client\) [ChainID](<https://github.com/srbde/hive-anther/blob/main/l2/client.go#L67>)
+
+```go
+func (c *Client) ChainID() string
+```
+
+ChainID is the L2 chain id the Client was built for.
+
+<a name="Client.CheckChain"></a>
+### func \(\*Client\) [CheckChain](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L104>)
+
+```go
+func (c *Client) CheckChain(ctx context.Context) error
+```
+
+CheckChain fails if the node serves a different chain than the Client was built for. Call it once at startup.
+
+<a name="Client.Find"></a>
+### func \(\*Client\) [Find](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L70>)
+
+```go
+func (c *Client) Find(ctx context.Context, t Table, q Query, opts FindOptions) ([]json.RawMessage, error)
+```
+
+Find returns one page of matching rows.
+
+<a name="Client.FindAll"></a>
+### func \(\*Client\) [FindAll](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L95>)
+
+```go
+func (c *Client) FindAll(ctx context.Context, t Table, q Query) ([]json.RawMessage, error)
+```
+
+FindAll returns every matching row, paging by \_id so it is not bound by MaxOffset. The query must not filter on \_id. The pages are not one snapshot: rows can change between them.
+
+<a name="Client.FindOne"></a>
+### func \(\*Client\) [FindOne](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L55>)
+
+```go
+func (c *Client) FindOne(ctx context.Context, t Table, q Query, out any) (bool, error)
+```
+
+FindOne decodes the first matching row into out and reports whether there was one.
+
+<a name="Client.Outcome"></a>
+### func \(\*Client\) [Outcome](<https://github.com/srbde/hive-anther/blob/main/l2/outcome.go#L61>)
+
+```go
+func (c *Client) Outcome(ctx context.Context, actionID string, hiveBlock uint64) (Outcome, Logs, error)
+```
+
+Outcome reports on the action with full id actionID, included in Hive block hiveBlock. The Logs are set for Succeeded and Failed. Neither says how much of an action was done: see the builder's comment and the Logs methods. Some actions, such as nft setProperties, emit no events at all.
+
+Missing is only reported once the node has stored a block from a later Hive block, so on a quiet chain an absent action stays Pending until other traffic arrives. Missing is final only if hiveBlock is irreversible on Hive.
+
+<a name="Client.Pack"></a>
+### func \(\*Client\) [Pack](<https://github.com/srbde/hive-anther/blob/main/l2/actions.go#L33>)
+
+```go
+func (c *Client) Pack(account string, actions ...Action) ([]Operation, error)
+```
+
+Pack puts the actions, in order, into as few custom\_json operations as fit, each signed for account with its active key. Signing and broadcasting are left to the transaction package, as are Hive's per\-block limits.
+
+<a name="Client.Status"></a>
+### func \(\*Client\) [Status](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L94>)
+
+```go
+func (c *Client) Status(ctx context.Context) (*Status, error)
+```
+
+Status returns the node's status.
+
+<a name="Client.Transaction"></a>
+### func \(\*Client\) [Transaction](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L153>)
+
+```go
+func (c *Client) Transaction(ctx context.Context, id string) ([]Transaction, error)
+```
+
+Transaction returns the actions stored under id: none if unknown, one for a full action id, and several for the bare id of a batch.
+
+<a name="Event"></a>
+## type [Event](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L68-L72>)
+
+Event is emitted by a contract.
+
+```go
+type Event struct {
+    Contract string          `json:"contract"`
+    Event    string          `json:"event"`
+    Data     json.RawMessage `json:"data"`
+}
+```
+
+<a name="FindOptions"></a>
+## type [FindOptions](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L27-L31>)
+
+FindOptions pages a Find. The zero value asks for the first MaxLimit rows.
+
+```go
+type FindOptions struct {
+    Limit   int
+    Offset  int
+    Indexes []Index
+}
+```
+
+<a name="Index"></a>
+## type [Index](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L21-L24>)
+
+Index orders Find results.
+
+```go
+type Index struct {
+    Index      string `json:"index"`
+    Descending bool   `json:"descending"`
+}
+```
+
+<a name="IssuedNFT"></a>
+## type [IssuedNFT](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L195-L201>)
+
+IssuedNFT is a new instance reported by an nft issue event.
+
+```go
+type IssuedNFT struct {
+    ID           uint64            `json:"id"`
+    Symbol       string            `json:"symbol"`
+    To           string            `json:"to"`
+    LockedTokens map[string]string `json:"lockedTokens"`
+    Properties   map[string]any    `json:"properties"`
+}
+```
+
+<a name="Logs"></a>
+## type [Logs](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L76-L79>)
+
+Logs holds what an action did. One action can have both events and errors: a failed action is not rolled back as a whole.
+
+```go
+type Logs struct {
+    Events []Event  `json:"events"`
+    Errors []string `json:"errors"`
+}
+```
+
+<a name="Logs.BurnedNFTs"></a>
+### func \(Logs\) [BurnedNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L285>)
+
+```go
+func (l Logs) BurnedNFTs() ([]BurnedNFT, error)
+```
+
+BurnedNFTs lists the instances these logs show as destroyed.
+
+<a name="Logs.IssuedNFTs"></a>
+### func \(Logs\) [IssuedNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L204>)
+
+```go
+func (l Logs) IssuedNFTs() ([]IssuedNFT, error)
+```
+
+IssuedNFTs lists the instances these logs show as created.
+
+<a name="Logs.Moved"></a>
+### func \(Logs\) [Moved](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L173>)
+
+```go
+func (l Logs) Moved(from, to, symbol, quantity string) bool
+```
+
+Moved reports whether the logs show this token movement, by transfer or by issue \(which comes from "tokens"\). An action's logs can also hold a fee transfer, so match the whole movement.
+
+<a name="Logs.TransferredNFTs"></a>
+### func \(Logs\) [TransferredNFTs](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L234>)
+
+```go
+func (l Logs) TransferredNFTs() ([]TransferredNFT, error)
+```
+
+TransferredNFTs lists the instances these logs show as moved, including moves made by contracts, such as a market listing or the release of NFTs locked in a burned one.
+
+<a name="NFTEdit"></a>
+## type [NFTEdit](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L144-L147>)
+
+NFTEdit sets data properties on one instance. Properties not named keep their values.
+
+```go
+type NFTEdit struct {
+    ID         uint64         `json:"id,string"` // the contract rejects numeric ids
+    Properties map[string]any `json:"properties"`
+}
+```
+
+<a name="NFTInstance"></a>
+## type [NFTInstance](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L40-L49>)
+
+NFTInstance describes one NFT to issue.
+
+```go
+type NFTInstance struct {
+    Symbol    string `json:"symbol"`
+    To        string `json:"to"`
+    FeeSymbol string `json:"feeSymbol"`
+    // LockTokens are taken from the issuer and held inside the NFT until it is burned,
+    // which pays them to whoever owns it then. Symbol to quantity, at most 10 symbols.
+    // Tokens can only be locked at issue.
+    LockTokens map[string]string `json:"lockTokens,omitempty"`
+    Properties map[string]any    `json:"properties,omitempty"`
+}
+```
+
+<a name="NFTSet"></a>
+## type [NFTSet](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L239-L242>)
+
+NFTSet names instances of one NFT.
+
+```go
+type NFTSet struct {
+    Symbol string   `json:"symbol"`
+    IDs    []uint64 `json:"ids"`
+}
+```
+
+<a name="NFTSet.UnmarshalJSON"></a>
+### func \(\*NFTSet\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L245>)
+
+```go
+func (n *NFTSet) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON decodes a set as events carry it.
+
+<a name="Operation"></a>
+## type [Operation](<https://github.com/srbde/hive-anther/blob/main/l2/actions.go#L25-L28>)
+
+Operation is a custom\_json ready to be added to a Hive transaction, and the number of actions in it.
+
+```go
+type Operation struct {
+    CustomJSON *transaction.CustomJSON
+    Actions    int
+}
+```
+
+<a name="Operations"></a>
+### func [Operations](<https://github.com/srbde/hive-anther/blob/main/l2/held.go#L65>)
+
+```go
+func Operations(tx *transaction.Transaction, l2ChainID string) ([]Operation, error)
+```
+
+Operations returns the L2 operations of a transaction, such as one loaded from JSON, for inspection before signing. It is an error unless every operation is a custom\_json for the chain l2ChainID holding well\-formed actions, so nothing else rides along unnoticed. ActionIDs\(id, ops\) gives the ids the actions will have, id being tx.ID\(\).
+
+It checks the form only. What the actions do is in each CustomJSON.JSON, which the signer has to read; the node runs each one as the first account in RequiredAuths, or in RequiredPostingAuths if that is empty.
+
+<a name="Options"></a>
+## type [Options](<https://github.com/srbde/hive-anther/blob/main/l2/client.go#L22-L26>)
+
+Options configures a Client. The zero value is usable.
+
+```go
+type Options struct {
+    Timeout          time.Duration // per request; 30s if zero
+    UserAgent        string
+    MaxResponseBytes int64 // client.DefaultMaxResponseBytes if zero
+}
+```
+
+<a name="Outcome"></a>
+## type [Outcome](<https://github.com/srbde/hive-anther/blob/main/l2/outcome.go#L23>)
+
+Outcome is what became of a sent action.
+
+```go
+type Outcome int
+```
+
+<a name="Pending"></a>
+
+```go
+const (
+    // Pending: the node may not have processed the Hive block yet. Ask again.
+    Pending Outcome = iota
+    // Succeeded: recorded without errors. This does not mean it happened: a contract
+    // can skip all or part of an action without an event or an error, as an NFT
+    // transfer or burn does. Check the events for the change you expected.
+    Succeeded
+    // Failed: recorded with errors. Some events may still have happened.
+    Failed
+    // Missing: the node is past the Hive block and has no record. Badly formed
+    // actions are dropped this way.
+    Missing
+)
+```
+
+<a name="Outcome.String"></a>
+### func \(Outcome\) [String](<https://github.com/srbde/hive-anther/blob/main/l2/outcome.go#L39>)
+
+```go
+func (o Outcome) String() string
+```
+
+
+
+<a name="Query"></a>
+## type [Query](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L18>)
+
+Query is a node\-side filter, such as \{"symbol": "BEE"\}.
+
+```go
+type Query map[string]any
+```
+
+<a name="RPCError"></a>
+## type [RPCError](<https://github.com/srbde/hive-anther/blob/main/l2/client.go#L70-L73>)
+
+RPCError is an error the node answered with.
+
+```go
+type RPCError struct {
+    Code    int    `json:"code"`
+    Message string `json:"message"`
+}
+```
+
+<a name="RPCError.Error"></a>
+### func \(\*RPCError\) [Error](<https://github.com/srbde/hive-anther/blob/main/l2/client.go#L75>)
+
+```go
+func (e *RPCError) Error() string
+```
+
+
+
+<a name="Signed"></a>
+## type [Signed](<https://github.com/srbde/hive-anther/blob/main/l2/sign.go#L22-L26>)
+
+Signed is a signed Hive transaction and the ids it will have on both layers. Store it before broadcasting: resending the same transaction cannot apply it twice.
+
+```go
+type Signed struct {
+    Transaction *transaction.Transaction
+    HiveTxID    string
+    ActionIDs   []string
+}
+```
+
+<a name="Sign"></a>
+### func [Sign](<https://github.com/srbde/hive-anther/blob/main/l2/sign.go#L31>)
+
+```go
+func Sign(api transaction.RPCClient, hiveChainID, wif string, ops []Operation) (*Signed, error)
+```
+
+Sign puts up to MaxOpsPerBlock operations into one Hive transaction and signs it with an active key. api supplies the reference block, and an empty hiveChainID means Hive mainnet. Broadcasting is left to client.BroadcastTransactionSynchronous.
+
+<a name="SignMany"></a>
+### func [SignMany](<https://github.com/srbde/hive-anther/blob/main/l2/sign.go#L52>)
+
+```go
+func SignMany(api transaction.RPCClient, hiveChainID string, wifs []string, ops []Operation) (*Signed, error)
+```
+
+SignMany is Sign for a transaction that several accounts take part in, such as one account issuing a token and another locking it into NFTs. Pack each account's actions separately and pass the operations in the order they are to run. They succeed or fail together on Hive, but the L2 node runs each action on its own: one can fail and the rest still apply.
+
+MaxOpsPerBlock applies to each account named by the operations, not to the transaction, which must still fit in a Hive block.
+
+wifs holds the keys for every authority the operations name: the active key for RequiredAuths and the posting key for RequiredPostingAuths, which an active key does not replace. A key given twice, as when accounts share one, signs once: Hive rejects a repeated signature. Which keys an account needs is not looked up, so a missing key is reported by Hive at broadcast, and an extra one is signed with too \(Hive accepts it\).
+
+<a name="Status"></a>
+## type [Status](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L12-L24>)
+
+Status is a node's blockchain.getStatus answer.
+
+```go
+type Status struct {
+    LastBlockNumber             uint64 `json:"lastBlockNumber"`
+    LastBlockRefHiveBlockNumber uint64 `json:"lastBlockRefHiveBlockNumber"`
+    LastParsedHiveBlockNumber   uint64 `json:"lastParsedHiveBlockNumber"`
+    LastHash                    string `json:"lastHash"`
+    ChainID                     string `json:"chainId"`
+    NodeVersion                 string `json:"SSCnodeVersion"`
+    LightNode                   bool   `json:"lightNode"`
+    DisabledMethods             struct {
+        Blockchain []string `json:"blockchain"`
+        Contracts  []string `json:"contracts"`
+    }   `json:"disabledMethods"`
+}
+```
+
+<a name="Table"></a>
+## type [Table](<https://github.com/srbde/hive-anther/blob/main/l2/tables.go#L12-L15>)
+
+Table names a contract table.
+
+```go
+type Table struct {
+    Contract string
+    Name     string
+}
+```
+
+<a name="Transaction"></a>
+## type [Transaction](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L51-L60>)
+
+Transaction is one contract action and its outcome.
+
+```go
+type Transaction struct {
+    BlockNumber        uint64 `json:"blockNumber"` // set only by Client.Transaction
+    RefHiveBlockNumber uint64 `json:"refHiveBlockNumber"`
+    TransactionID      string `json:"transactionId"`
+    Sender             string `json:"sender"`
+    Contract           string `json:"contract"`
+    Action             string `json:"action"`
+    RawPayload         string `json:"payload"` // JSON text, as the chain stores it
+    RawLogs            string `json:"logs"`    // JSON text
+}
+```
+
+<a name="Transaction.Logs"></a>
+### func \(Transaction\) [Logs](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L82>)
+
+```go
+func (t Transaction) Logs() (Logs, error)
+```
+
+Logs decodes the transaction's logs.
+
+<a name="Transaction.Payload"></a>
+### func \(Transaction\) [Payload](<https://github.com/srbde/hive-anther/blob/main/l2/blocks.go#L63>)
+
+```go
+func (t Transaction) Payload(out any) error
+```
+
+Payload decodes the action's payload into out.
+
+<a name="TransferredNFT"></a>
+## type [TransferredNFT](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L209-L216>)
+
+TransferredNFT is one instance moved, as reported by an nft transfer event.
+
+```go
+type TransferredNFT struct {
+    ID       uint64 `json:"id"`
+    Symbol   string `json:"symbol"`
+    From     string `json:"from"`
+    FromType string `json:"fromType"` // "u" for a user, "c" for a contract
+    To       string `json:"to"`
+    ToType   string `json:"toType"`
+}
+```
+
+<a name="TransferredNFT.UnmarshalJSON"></a>
+### func \(\*TransferredNFT\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/l2/contracts.go#L219>)
+
+```go
+func (n *TransferredNFT) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON decodes the event's data.
 
 # memo
 
@@ -1066,6 +2143,337 @@ func Encode(senderWif string, recipientPubKeyStr string, memo string) (string, e
 
 Encode encrypts a memo if it starts with "\#".
 
+# quorum
+
+```go
+import "github.com/srbde/hive-anther/quorum"
+```
+
+Package quorum implements quorum JSON\-RPC reads across distinct Hive nodes so callers never trust a single endpoint.
+
+This package is mechanism, not policy: Collect queries distinct nodes \(preferred node first, failing or rate\-limited nodes last\), decodes each answer, and lets a caller\-supplied done predicate decide when enough answers have been gathered. IdenticalGroup, IdenticalGroupFunc, and HighestClusterBy cover common agreement rules, and CallQuorum / CallQuorumEqual wrap the N\-identical shortcut.
+
+## Index
+
+- [Variables](<#variables>)
+- [func CallNode\[R any\]\(ctx context.Context, c \*Client, node int, method string, params any\) \(R, error\)](<#CallNode>)
+- [func CallQuorum\[T comparable\]\(ctx context.Context, c \*Client, method string, params any\) \(T, error\)](<#CallQuorum>)
+- [func CallQuorumEqual\[T any\]\(ctx context.Context, c \*Client, method string, params any, eq func\(a, b T\) bool\) \(T, error\)](<#CallQuorumEqual>)
+- [func HighestClusterBy\[T any\]\(answers \[\]Answer\[T\], quorum int, key func\(T\) uint64, maxSpread uint64\) \[\]int](<#HighestClusterBy>)
+- [func IdenticalGroup\[T comparable\]\(answers \[\]Answer\[T\], quorum int\) int](<#IdenticalGroup>)
+- [func IdenticalGroupFunc\[T any\]\(answers \[\]Answer\[T\], quorum int, eq func\(a, b T\) bool\) int](<#IdenticalGroupFunc>)
+- [type Answer](<#Answer>)
+- [type Client](<#Client>)
+  - [func NewClient\(rawNodes \[\]string, opts Options\) \(\*Client, error\)](<#NewClient>)
+  - [func \(c \*Client\) Nodes\(\) \[\]string](<#Client.Nodes>)
+  - [func \(c \*Client\) Prefer\(node int\)](<#Client.Prefer>)
+  - [func \(c \*Client\) Quorum\(\) int](<#Client.Quorum>)
+- [type CollectOptions](<#CollectOptions>)
+- [type Collected](<#Collected>)
+  - [func Collect\[R, T any\]\(ctx context.Context, c \*Client, method string, params any, opts CollectOptions, decode func\(R\) \(T, error\), done func\(\[\]Answer\[T\]\) bool\) Collected\[T\]](<#Collect>)
+  - [func \(c \*Collected\[T\]\) NoAnswerError\(\) error](<#Collected[T].NoAnswerError>)
+- [type FailureKind](<#FailureKind>)
+- [type NodeFailure](<#NodeFailure>)
+  - [func \(f \*NodeFailure\) Error\(\) string](<#NodeFailure.Error>)
+- [type Options](<#Options>)
+- [type QuorumError](<#QuorumError>)
+  - [func \(e \*QuorumError\) Error\(\) string](<#QuorumError.Error>)
+  - [func \(e \*QuorumError\) Is\(target error\) bool](<#QuorumError.Is>)
+  - [func \(e \*QuorumError\) Unwrap\(\) error](<#QuorumError.Unwrap>)
+
+
+## Variables
+
+<a name="ErrAllNodesFailed"></a>
+
+```go
+var (
+    // ErrAllNodesFailed indicates no node returned a usable answer.
+    ErrAllNodesFailed = errors.New("all nodes failed")
+    // ErrPayload indicates nodes returned oversized or malformed payloads and none gave a usable answer.
+    ErrPayload = errors.New("invalid node payload")
+    // ErrQuorumNotReached indicates answers arrived but too few agreed.
+    ErrQuorumNotReached = errors.New("quorum not reached")
+)
+```
+
+<a name="CallNode"></a>
+## func [CallNode](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L464>)
+
+```go
+func CallNode[R any](ctx context.Context, c *Client, node int, method string, params any) (R, error)
+```
+
+CallNode queries one specific node \(an index into c.Nodes\(\)\) and decodes its JSON\-RPC result.
+
+For reads that must stay on one node — such as a history query that has to be at least as recent as a head block the same node just reported, or confirming a claimed block against the node claiming it. Uses the same size cap, redirect policy, failure classification, and cooldown bookkeeping as Collect \(success clears cooldown, Payload sets none, RateLimited and other errors deprioritize the node for later Collect rounds\).
+
+Returned errors are of concrete type \*NodeFailure.
+
+<a name="CallQuorum"></a>
+## func [CallQuorum](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L507>)
+
+```go
+func CallQuorum[T comparable](ctx context.Context, c *Client, method string, params any) (T, error)
+```
+
+CallQuorum performs the simplest quorum read for comparable types: Quorum\(\) distinct nodes must return identical values.
+
+<a name="CallQuorumEqual"></a>
+## func [CallQuorumEqual](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L512>)
+
+```go
+func CallQuorumEqual[T any](ctx context.Context, c *Client, method string, params any, eq func(a, b T) bool) (T, error)
+```
+
+CallQuorumEqual performs a quorum read using a custom equality predicate eq.
+
+<a name="HighestClusterBy"></a>
+## func [HighestClusterBy](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L571>)
+
+```go
+func HighestClusterBy[T any](answers []Answer[T], quorum int, key func(T) uint64, maxSpread uint64) []int
+```
+
+HighestClusterBy returns the indices in answers of the highest group of at least quorum answers whose key values all lie within maxSpread of each other, ordered by key ascending \(so the quorum\-th from the end is a value reached by quorum members\). Returns nil if no such cluster exists.
+
+<a name="IdenticalGroup"></a>
+## func [IdenticalGroup](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L544>)
+
+```go
+func IdenticalGroup[T comparable](answers []Answer[T], quorum int) int
+```
+
+IdenticalGroup returns the index in answers of a value equal to at least quorum\-1 others \(so quorum in total\), or \-1 if none exists.
+
+<a name="IdenticalGroupFunc"></a>
+## func [IdenticalGroupFunc](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L549>)
+
+```go
+func IdenticalGroupFunc[T any](answers []Answer[T], quorum int, eq func(a, b T) bool) int
+```
+
+IdenticalGroupFunc is like IdenticalGroup with a custom equality predicate.
+
+<a name="Answer"></a>
+## type [Answer](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L65-L68>)
+
+Answer pairs a decoded value with the node index that returned it.
+
+```go
+type Answer[T any] struct {
+    Node  int
+    Value T
+}
+```
+
+<a name="Client"></a>
+## type [Client](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L142-L154>)
+
+Client performs quorum JSON\-RPC reads across distinct Hive nodes.
+
+```go
+type Client struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a name="NewClient"></a>
+### func [NewClient](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L157>)
+
+```go
+func NewClient(rawNodes []string, opts Options) (*Client, error)
+```
+
+NewClient constructs a validated QuorumClient over distinct, normalized node URLs.
+
+<a name="Client.Nodes"></a>
+### func \(\*Client\) [Nodes](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L233>)
+
+```go
+func (c *Client) Nodes() []string
+```
+
+Nodes returns the distinct, normalized node URLs; Answer.Node indexes into this slice.
+
+<a name="Client.Prefer"></a>
+### func \(\*Client\) [Prefer](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L240>)
+
+```go
+func (c *Client) Prefer(node int)
+```
+
+Prefer makes node the first one queried in subsequent rounds.
+
+<a name="Client.Quorum"></a>
+### func \(\*Client\) [Quorum](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L228>)
+
+```go
+func (c *Client) Quorum() int
+```
+
+Quorum returns the configured agreement threshold.
+
+<a name="CollectOptions"></a>
+## type [CollectOptions](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L118-L125>)
+
+CollectOptions controls how Collect fans out one round.
+
+```go
+type CollectOptions struct {
+    // AllReady asks every node not in cooldown concurrently (each bounded by
+    // AllReadyTimeout) instead of stopping as soon as done is satisfied.
+    AllReady bool
+    // FirstWave queries up to this many ready nodes concurrently in the first wave
+    // (0 = strictly sequential). Ignored when AllReady is true.
+    FirstWave int
+}
+```
+
+<a name="Collected"></a>
+## type [Collected](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L71-L75>)
+
+Collected holds everything gathered during one Collect round.
+
+```go
+type Collected[T any] struct {
+    Answers           []Answer[T]
+    Failures          []NodeFailure
+    SawPayloadFailure bool
+}
+```
+
+<a name="Collect"></a>
+### func [Collect](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L369-L377>)
+
+```go
+func Collect[R, T any](ctx context.Context, c *Client, method string, params any, opts CollectOptions, decode func(R) (T, error), done func([]Answer[T]) bool) Collected[T]
+```
+
+Collect queries distinct nodes \(starting at the preferred node, cooled nodes last\), decodes each answer with decode, and stops once done returns true or all nodes have been tried. When opts.AllReady is true, all nodes not in cooldown are queried concurrently with AllReadyTimeout before falling back to cooled nodes.
+
+<a name="Collected[T].NoAnswerError"></a>
+### func \(\*Collected\[T\]\) [NoAnswerError](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L105>)
+
+```go
+func (c *Collected[T]) NoAnswerError() error
+```
+
+NoAnswerError returns the appropriate QuorumError when Collected.Answers is empty.
+
+<a name="FailureKind"></a>
+## type [FailureKind](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L29>)
+
+FailureKind classifies why one node failed to produce a usable answer.
+
+```go
+type FailureKind int
+```
+
+<a name="FailureTransport"></a>
+
+```go
+const (
+    // FailureTransport covers connection, TLS, or body read errors.
+    FailureTransport FailureKind = iota
+    // FailureHTTP covers non-2xx HTTP status codes other than 429.
+    FailureHTTP
+    // FailureRateLimited covers HTTP 429; the node is placed on a longer cooldown.
+    FailureRateLimited
+    // FailureRPC covers JSON-RPC error responses or missing result fields.
+    FailureRPC
+    // FailureTimeout covers nodes that did not answer within AllReadyTimeout.
+    FailureTimeout
+    // FailurePayload covers oversized or unparseable JSON bodies. No cooldown.
+    FailurePayload
+    // FailureRejected covers answers rejected by the caller's decode function. No cooldown.
+    FailureRejected
+)
+```
+
+<a name="NodeFailure"></a>
+## type [NodeFailure](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L49-L55>)
+
+NodeFailure records a single failed node query during a Collect round or CallNode call.
+
+```go
+type NodeFailure struct {
+    // Node is the index into Client.Nodes().
+    Node    int
+    URL     string
+    Kind    FailureKind
+    Message string
+}
+```
+
+<a name="NodeFailure.Error"></a>
+### func \(\*NodeFailure\) [Error](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L57>)
+
+```go
+func (f *NodeFailure) Error() string
+```
+
+
+
+<a name="Options"></a>
+## type [Options](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L128-L139>)
+
+Options configures a QuorumClient. Zero values use sensible defaults.
+
+```go
+type Options struct {
+    // Quorum is the number of distinct nodes that must agree (default 2).
+    Quorum            int
+    Timeout           time.Duration
+    ConnectTimeout    time.Duration
+    UserAgent         string
+    MaxResponseBytes  int64
+    RequireHTTPS      bool
+    RateLimitCooldown time.Duration
+    ErrorCooldown     time.Duration
+    AllReadyTimeout   time.Duration
+}
+```
+
+<a name="QuorumError"></a>
+## type [QuorumError](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L87-L90>)
+
+QuorumError wraps a sentinel quorum failure kind with diagnostic details.
+
+```go
+type QuorumError struct {
+    Kind   error
+    Detail string
+}
+```
+
+<a name="QuorumError.Error"></a>
+### func \(\*QuorumError\) [Error](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L92>)
+
+```go
+func (e *QuorumError) Error() string
+```
+
+
+
+<a name="QuorumError.Is"></a>
+### func \(\*QuorumError\) [Is](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L100>)
+
+```go
+func (e *QuorumError) Is(target error) bool
+```
+
+
+
+<a name="QuorumError.Unwrap"></a>
+### func \(\*QuorumError\) [Unwrap](<https://github.com/srbde/hive-anther/blob/main/quorum/quorum.go#L96>)
+
+```go
+func (e *QuorumError) Unwrap() error
+```
+
+
+
 # transaction
 
 ```go
@@ -1076,6 +2484,7 @@ Package transaction handles constructing, encoding, signing, verifying, and broa
 
 ## Index
 
+- [Constants](<#constants>)
 - [Variables](<#variables>)
 - [type AccountUpdate](<#AccountUpdate>)
   - [func \(au \*AccountUpdate\) Bytes\(\) \(\[\]byte, error\)](<#AccountUpdate.Bytes>)
@@ -1083,6 +2492,10 @@ Package transaction handles constructing, encoding, signing, verifying, and broa
   - [func \(au \*AccountUpdate\) ToDict\(\) \(string, map\[string\]any\)](<#AccountUpdate.ToDict>)
 - [type Authority](<#Authority>)
 - [type BeneficiaryRoute](<#BeneficiaryRoute>)
+- [type CancelTransferFromSavings](<#CancelTransferFromSavings>)
+  - [func \(cfs \*CancelTransferFromSavings\) Bytes\(\) \(\[\]byte, error\)](<#CancelTransferFromSavings.Bytes>)
+  - [func \(cfs \*CancelTransferFromSavings\) FromBytes\(r \*bytes.Reader\) error](<#CancelTransferFromSavings.FromBytes>)
+  - [func \(cfs \*CancelTransferFromSavings\) ToDict\(\) \(string, map\[string\]any\)](<#CancelTransferFromSavings.ToDict>)
 - [type ClaimAccount](<#ClaimAccount>)
   - [func \(ca \*ClaimAccount\) Bytes\(\) \(\[\]byte, error\)](<#ClaimAccount.Bytes>)
   - [func \(ca \*ClaimAccount\) FromBytes\(r \*bytes.Reader\) error](<#ClaimAccount.FromBytes>)
@@ -1123,26 +2536,51 @@ Package transaction handles constructing, encoding, signing, verifying, and broa
   - [func \(f \*Follow\) Bytes\(\) \(\[\]byte, error\)](<#Follow.Bytes>)
   - [func \(f \*Follow\) FromBytes\(r \*bytes.Reader\) error](<#Follow.FromBytes>)
   - [func \(f \*Follow\) ToDict\(\) \(string, map\[string\]any\)](<#Follow.ToDict>)
+- [type LimitOrderCreate](<#LimitOrderCreate>)
+  - [func \(lo \*LimitOrderCreate\) Bytes\(\) \(\[\]byte, error\)](<#LimitOrderCreate.Bytes>)
+  - [func \(lo \*LimitOrderCreate\) FromBytes\(r \*bytes.Reader\) error](<#LimitOrderCreate.FromBytes>)
+  - [func \(lo \*LimitOrderCreate\) ToDict\(\) \(string, map\[string\]any\)](<#LimitOrderCreate.ToDict>)
 - [type Operation](<#Operation>)
 - [type RPCClient](<#RPCClient>)
 - [type RecurrentTransfer](<#RecurrentTransfer>)
   - [func \(rt \*RecurrentTransfer\) Bytes\(\) \(\[\]byte, error\)](<#RecurrentTransfer.Bytes>)
   - [func \(rt \*RecurrentTransfer\) FromBytes\(r \*bytes.Reader\) error](<#RecurrentTransfer.FromBytes>)
   - [func \(rt \*RecurrentTransfer\) ToDict\(\) \(string, map\[string\]any\)](<#RecurrentTransfer.ToDict>)
+- [type SetWithdrawVestingRoute](<#SetWithdrawVestingRoute>)
+  - [func \(sr \*SetWithdrawVestingRoute\) Bytes\(\) \(\[\]byte, error\)](<#SetWithdrawVestingRoute.Bytes>)
+  - [func \(sr \*SetWithdrawVestingRoute\) FromBytes\(r \*bytes.Reader\) error](<#SetWithdrawVestingRoute.FromBytes>)
+  - [func \(sr \*SetWithdrawVestingRoute\) ToDict\(\) \(string, map\[string\]any\)](<#SetWithdrawVestingRoute.ToDict>)
 - [type Transaction](<#Transaction>)
   - [func NewTransaction\(api RPCClient\) \*Transaction](<#NewTransaction>)
   - [func TransactionFromBytes\(data \[\]byte\) \(\*Transaction, error\)](<#TransactionFromBytes>)
+  - [func \(tx \*Transaction\) AddSignature\(wif, chainID string\) error](<#Transaction.AddSignature>)
   - [func \(tx \*Transaction\) AppendOp\(op Operation\)](<#Transaction.AppendOp>)
   - [func \(tx \*Transaction\) Broadcast\(\) \(any, error\)](<#Transaction.Broadcast>)
   - [func \(tx \*Transaction\) Bytes\(\) \(\[\]byte, error\)](<#Transaction.Bytes>)
+  - [func \(tx \*Transaction\) Digest\(chainID string\) \(\[32\]byte, error\)](<#Transaction.Digest>)
   - [func \(tx \*Transaction\) ID\(\) \(string, error\)](<#Transaction.ID>)
+  - [func \(tx Transaction\) MarshalJSON\(\) \(\[\]byte, error\)](<#Transaction.MarshalJSON>)
+  - [func \(tx \*Transaction\) Prepare\(expireIn time.Duration\) error](<#Transaction.Prepare>)
   - [func \(tx \*Transaction\) Sign\(wif string\) error](<#Transaction.Sign>)
   - [func \(tx \*Transaction\) SignMany\(wifKeys \[\]string\) error](<#Transaction.SignMany>)
+  - [func \(tx \*Transaction\) SignManyWithChainID\(wifKeys \[\]string, chainID string\) error](<#Transaction.SignManyWithChainID>)
+  - [func \(tx \*Transaction\) SignWithChainID\(wif string, chainID string\) error](<#Transaction.SignWithChainID>)
+  - [func \(tx \*Transaction\) Signers\(chainID string\) \(\[\]string, error\)](<#Transaction.Signers>)
+  - [func \(tx \*Transaction\) ToDict\(\) map\[string\]any](<#Transaction.ToDict>)
+  - [func \(tx \*Transaction\) UnmarshalJSON\(data \[\]byte\) error](<#Transaction.UnmarshalJSON>)
   - [func \(tx \*Transaction\) VerifyAuthority\(auth \*Authority, chainID string\) \(bool, error\)](<#Transaction.VerifyAuthority>)
 - [type Transfer](<#Transfer>)
   - [func \(t \*Transfer\) Bytes\(\) \(\[\]byte, error\)](<#Transfer.Bytes>)
   - [func \(t \*Transfer\) FromBytes\(r \*bytes.Reader\) error](<#Transfer.FromBytes>)
   - [func \(t \*Transfer\) ToDict\(\) \(string, map\[string\]any\)](<#Transfer.ToDict>)
+- [type TransferFromSavings](<#TransferFromSavings>)
+  - [func \(tfs \*TransferFromSavings\) Bytes\(\) \(\[\]byte, error\)](<#TransferFromSavings.Bytes>)
+  - [func \(tfs \*TransferFromSavings\) FromBytes\(r \*bytes.Reader\) error](<#TransferFromSavings.FromBytes>)
+  - [func \(tfs \*TransferFromSavings\) ToDict\(\) \(string, map\[string\]any\)](<#TransferFromSavings.ToDict>)
+- [type TransferToSavings](<#TransferToSavings>)
+  - [func \(ts \*TransferToSavings\) Bytes\(\) \(\[\]byte, error\)](<#TransferToSavings.Bytes>)
+  - [func \(ts \*TransferToSavings\) FromBytes\(r \*bytes.Reader\) error](<#TransferToSavings.FromBytes>)
+  - [func \(ts \*TransferToSavings\) ToDict\(\) \(string, map\[string\]any\)](<#TransferToSavings.ToDict>)
 - [type TransferToVesting](<#TransferToVesting>)
   - [func \(tv \*TransferToVesting\) Bytes\(\) \(\[\]byte, error\)](<#TransferToVesting.Bytes>)
   - [func \(tv \*TransferToVesting\) FromBytes\(r \*bytes.Reader\) error](<#TransferToVesting.FromBytes>)
@@ -1157,22 +2595,49 @@ Package transaction handles constructing, encoding, signing, verifying, and broa
   - [func \(wv \*WithdrawVesting\) ToDict\(\) \(string, map\[string\]any\)](<#WithdrawVesting.ToDict>)
 
 
+## Constants
+
+<a name="MaxExpireIn"></a>
+
+```go
+const (
+
+    // MaxExpireIn is the longest lifetime Prepare gives a transaction: Hive's limit of 24
+    // hours, less a margin for a node whose head block is a little behind.
+    MaxExpireIn = hiveMaxExpireIn - time.Minute
+)
+```
+
 ## Variables
 
 <a name="OperationNames"></a>OperationNames maps operation names to their numeric IDs
 
 ```go
 var OperationNames = map[string]int{
-    "vote":            0,
-    "comment":         1,
-    "transfer":        2,
-    "comment_options": 19,
-    "custom_json":     18,
+    "vote":                         0,
+    "comment":                      1,
+    "transfer":                     2,
+    "transfer_to_vesting":          3,
+    "withdraw_vesting":             4,
+    "limit_order_create":           5,
+    "account_update":               10,
+    "delete_comment":               17,
+    "custom_json":                  18,
+    "comment_options":              19,
+    "set_withdraw_vesting_route":   20,
+    "claim_account":                22,
+    "create_claimed_account":       23,
+    "transfer_to_savings":          32,
+    "transfer_from_savings":        33,
+    "cancel_transfer_from_savings": 34,
+    "claim_reward_balance":         39,
+    "delegate_vesting_shares":      40,
+    "recurrent_transfer":           49,
 }
 ```
 
 <a name="AccountUpdate"></a>
-## type [AccountUpdate](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L628-L635>)
+## type [AccountUpdate](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L904-L911>)
 
 AccountUpdate represents an account\_update operation.
 
@@ -1188,7 +2653,7 @@ type AccountUpdate struct {
 ```
 
 <a name="AccountUpdate.Bytes"></a>
-### func \(\*AccountUpdate\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L655>)
+### func \(\*AccountUpdate\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L931>)
 
 ```go
 func (au *AccountUpdate) Bytes() ([]byte, error)
@@ -1197,7 +2662,7 @@ func (au *AccountUpdate) Bytes() ([]byte, error)
 
 
 <a name="AccountUpdate.FromBytes"></a>
-### func \(\*AccountUpdate\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L707>)
+### func \(\*AccountUpdate\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L983>)
 
 ```go
 func (au *AccountUpdate) FromBytes(r *bytes.Reader) error
@@ -1206,7 +2671,7 @@ func (au *AccountUpdate) FromBytes(r *bytes.Reader) error
 FromBytes deserializes AccountUpdate from binary bytes.
 
 <a name="AccountUpdate.ToDict"></a>
-### func \(\*AccountUpdate\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L637>)
+### func \(\*AccountUpdate\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L913>)
 
 ```go
 func (au *AccountUpdate) ToDict() (string, map[string]any)
@@ -1215,7 +2680,7 @@ func (au *AccountUpdate) ToDict() (string, map[string]any)
 
 
 <a name="Authority"></a>
-## type [Authority](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L16>)
+## type [Authority](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L18>)
 
 Authority represents a cryptographic voting or transaction threshold authority. It is an alias for types.Authority, which also handles Hive's JSON wire format for the read side \(e.g. types.AccountData's owner/active/posting fields\).
 
@@ -1224,7 +2689,7 @@ type Authority = types.Authority
 ```
 
 <a name="BeneficiaryRoute"></a>
-## type [BeneficiaryRoute](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L104-L107>)
+## type [BeneficiaryRoute](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L116-L119>)
 
 BeneficiaryRoute represents a single beneficiary and their reward share.
 
@@ -1235,8 +2700,47 @@ type BeneficiaryRoute struct {
 }
 ```
 
+<a name="CancelTransferFromSavings"></a>
+## type [CancelTransferFromSavings](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L574-L577>)
+
+CancelTransferFromSavings represents a cancel\_transfer\_from\_savings operation \(op id 34\).
+
+```go
+type CancelTransferFromSavings struct {
+    From      string `json:"from"`
+    RequestID uint32 `json:"request_id"`
+}
+```
+
+<a name="CancelTransferFromSavings.Bytes"></a>
+### func \(\*CancelTransferFromSavings\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L586>)
+
+```go
+func (cfs *CancelTransferFromSavings) Bytes() ([]byte, error)
+```
+
+
+
+<a name="CancelTransferFromSavings.FromBytes"></a>
+### func \(\*CancelTransferFromSavings\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L602>)
+
+```go
+func (cfs *CancelTransferFromSavings) FromBytes(r *bytes.Reader) error
+```
+
+FromBytes deserializes CancelTransferFromSavings from binary bytes \(after op ID has been read\).
+
+<a name="CancelTransferFromSavings.ToDict"></a>
+### func \(\*CancelTransferFromSavings\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L579>)
+
+```go
+func (cfs *CancelTransferFromSavings) ToDict() (string, map[string]any)
+```
+
+
+
 <a name="ClaimAccount"></a>
-## type [ClaimAccount](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L517-L520>)
+## type [ClaimAccount](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L793-L796>)
 
 ClaimAccount represents a claim\_account operation.
 
@@ -1248,7 +2752,7 @@ type ClaimAccount struct {
 ```
 
 <a name="ClaimAccount.Bytes"></a>
-### func \(\*ClaimAccount\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L530>)
+### func \(\*ClaimAccount\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L806>)
 
 ```go
 func (ca *ClaimAccount) Bytes() ([]byte, error)
@@ -1257,7 +2761,7 @@ func (ca *ClaimAccount) Bytes() ([]byte, error)
 
 
 <a name="ClaimAccount.FromBytes"></a>
-### func \(\*ClaimAccount\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L557>)
+### func \(\*ClaimAccount\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L833>)
 
 ```go
 func (ca *ClaimAccount) FromBytes(r *bytes.Reader) error
@@ -1266,7 +2770,7 @@ func (ca *ClaimAccount) FromBytes(r *bytes.Reader) error
 FromBytes deserializes ClaimAccount from binary bytes.
 
 <a name="ClaimAccount.ToDict"></a>
-### func \(\*ClaimAccount\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L522>)
+### func \(\*ClaimAccount\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L798>)
 
 ```go
 func (ca *ClaimAccount) ToDict() (string, map[string]any)
@@ -1275,7 +2779,7 @@ func (ca *ClaimAccount) ToDict() (string, map[string]any)
 
 
 <a name="ClaimRewardBalance"></a>
-## type [ClaimRewardBalance](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L384-L389>)
+## type [ClaimRewardBalance](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L660-L665>)
 
 ClaimRewardBalance represents a claim\_reward\_balance operation.
 
@@ -1289,7 +2793,7 @@ type ClaimRewardBalance struct {
 ```
 
 <a name="ClaimRewardBalance.Bytes"></a>
-### func \(\*ClaimRewardBalance\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L400>)
+### func \(\*ClaimRewardBalance\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L676>)
 
 ```go
 func (crb *ClaimRewardBalance) Bytes() ([]byte, error)
@@ -1298,7 +2802,7 @@ func (crb *ClaimRewardBalance) Bytes() ([]byte, error)
 
 
 <a name="ClaimRewardBalance.FromBytes"></a>
-### func \(\*ClaimRewardBalance\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L444>)
+### func \(\*ClaimRewardBalance\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L720>)
 
 ```go
 func (crb *ClaimRewardBalance) FromBytes(r *bytes.Reader) error
@@ -1307,7 +2811,7 @@ func (crb *ClaimRewardBalance) FromBytes(r *bytes.Reader) error
 FromBytes deserializes ClaimRewardBalance from binary bytes.
 
 <a name="ClaimRewardBalance.ToDict"></a>
-### func \(\*ClaimRewardBalance\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L391>)
+### func \(\*ClaimRewardBalance\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L667>)
 
 ```go
 func (crb *ClaimRewardBalance) ToDict() (string, map[string]any)
@@ -1316,7 +2820,7 @@ func (crb *ClaimRewardBalance) ToDict() (string, map[string]any)
 
 
 <a name="Comment"></a>
-## type [Comment](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L569-L577>)
+## type [Comment](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L675-L683>)
 
 Comment represents a comment \(post\) operation.
 
@@ -1333,7 +2837,7 @@ type Comment struct {
 ```
 
 <a name="Comment.Bytes"></a>
-### func \(\*Comment\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L593>)
+### func \(\*Comment\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L699>)
 
 ```go
 func (c *Comment) Bytes() ([]byte, error)
@@ -1342,7 +2846,7 @@ func (c *Comment) Bytes() ([]byte, error)
 Bytes returns the binary representation of the comment operation.
 
 <a name="Comment.FromBytes"></a>
-### func \(\*Comment\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L625>)
+### func \(\*Comment\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L731>)
 
 ```go
 func (c *Comment) FromBytes(r *bytes.Reader) error
@@ -1351,7 +2855,7 @@ func (c *Comment) FromBytes(r *bytes.Reader) error
 FromBytes deserializes a Comment from binary bytes \(after op ID has been read\).
 
 <a name="Comment.ToDict"></a>
-### func \(\*Comment\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L580>)
+### func \(\*Comment\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L686>)
 
 ```go
 func (c *Comment) ToDict() (string, map[string]any)
@@ -1360,7 +2864,7 @@ func (c *Comment) ToDict() (string, map[string]any)
 ToDict returns the operation as a dictionary.
 
 <a name="CommentExtension"></a>
-## type [CommentExtension](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L98-L101>)
+## type [CommentExtension](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L110-L113>)
 
 CommentExtension is an interface for comment extensions.
 
@@ -1372,7 +2876,7 @@ type CommentExtension interface {
 ```
 
 <a name="CommentOptions"></a>
-## type [CommentOptions](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L87-L95>)
+## type [CommentOptions](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L99-L107>)
 
 CommentOptions represents a comment\_options operation.
 
@@ -1389,7 +2893,7 @@ type CommentOptions struct {
 ```
 
 <a name="CommentOptions.Bytes"></a>
-### func \(\*CommentOptions\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L155>)
+### func \(\*CommentOptions\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L167>)
 
 ```go
 func (co *CommentOptions) Bytes() ([]byte, error)
@@ -1398,7 +2902,7 @@ func (co *CommentOptions) Bytes() ([]byte, error)
 
 
 <a name="CommentOptions.FromBytes"></a>
-### func \(\*CommentOptions\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L213>)
+### func \(\*CommentOptions\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L225>)
 
 ```go
 func (co *CommentOptions) FromBytes(r *bytes.Reader) error
@@ -1407,7 +2911,7 @@ func (co *CommentOptions) FromBytes(r *bytes.Reader) error
 FromBytes deserializes CommentOptions from binary bytes.
 
 <a name="CommentOptions.ToDict"></a>
-### func \(\*CommentOptions\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L136>)
+### func \(\*CommentOptions\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L148>)
 
 ```go
 func (co *CommentOptions) ToDict() (string, map[string]any)
@@ -1416,7 +2920,7 @@ func (co *CommentOptions) ToDict() (string, map[string]any)
 
 
 <a name="CommentPayoutBeneficiaries"></a>
-## type [CommentPayoutBeneficiaries](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L110-L112>)
+## type [CommentPayoutBeneficiaries](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L122-L124>)
 
 CommentPayoutBeneficiaries represents the beneficiaries comment extension.
 
@@ -1427,7 +2931,7 @@ type CommentPayoutBeneficiaries struct {
 ```
 
 <a name="CommentPayoutBeneficiaries.Bytes"></a>
-### func \(\*CommentPayoutBeneficiaries\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L118>)
+### func \(\*CommentPayoutBeneficiaries\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L130>)
 
 ```go
 func (c *CommentPayoutBeneficiaries) Bytes() ([]byte, error)
@@ -1436,7 +2940,7 @@ func (c *CommentPayoutBeneficiaries) Bytes() ([]byte, error)
 
 
 <a name="CommentPayoutBeneficiaries.VariantID"></a>
-### func \(\*CommentPayoutBeneficiaries\) [VariantID](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L114>)
+### func \(\*CommentPayoutBeneficiaries\) [VariantID](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L126>)
 
 ```go
 func (c *CommentPayoutBeneficiaries) VariantID() uint64
@@ -1445,7 +2949,7 @@ func (c *CommentPayoutBeneficiaries) VariantID() uint64
 
 
 <a name="CreateClaimedAccount"></a>
-## type [CreateClaimedAccount](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L562-L570>)
+## type [CreateClaimedAccount](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L838-L846>)
 
 CreateClaimedAccount represents a create\_claimed\_account operation.
 
@@ -1462,7 +2966,7 @@ type CreateClaimedAccount struct {
 ```
 
 <a name="CreateClaimedAccount.Bytes"></a>
-### func \(\*CreateClaimedAccount\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L585>)
+### func \(\*CreateClaimedAccount\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L861>)
 
 ```go
 func (cca *CreateClaimedAccount) Bytes() ([]byte, error)
@@ -1471,7 +2975,7 @@ func (cca *CreateClaimedAccount) Bytes() ([]byte, error)
 
 
 <a name="CreateClaimedAccount.FromBytes"></a>
-### func \(\*CreateClaimedAccount\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L623>)
+### func \(\*CreateClaimedAccount\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L899>)
 
 ```go
 func (cca *CreateClaimedAccount) FromBytes(r *bytes.Reader) error
@@ -1480,7 +2984,7 @@ func (cca *CreateClaimedAccount) FromBytes(r *bytes.Reader) error
 FromBytes deserializes CreateClaimedAccount from binary bytes.
 
 <a name="CreateClaimedAccount.ToDict"></a>
-### func \(\*CreateClaimedAccount\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L572>)
+### func \(\*CreateClaimedAccount\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L848>)
 
 ```go
 func (cca *CreateClaimedAccount) ToDict() (string, map[string]any)
@@ -1489,7 +2993,7 @@ func (cca *CreateClaimedAccount) ToDict() (string, map[string]any)
 
 
 <a name="CustomJSON"></a>
-## type [CustomJSON](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L652-L657>)
+## type [CustomJSON](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L758-L763>)
 
 CustomJSON represents a custom JSON operation.
 
@@ -1503,7 +3007,7 @@ type CustomJSON struct {
 ```
 
 <a name="CustomJSON.Bytes"></a>
-### func \(\*CustomJSON\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L678>)
+### func \(\*CustomJSON\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L784>)
 
 ```go
 func (cj *CustomJSON) Bytes() ([]byte, error)
@@ -1512,7 +3016,7 @@ func (cj *CustomJSON) Bytes() ([]byte, error)
 Bytes returns the binary representation of the custom json operation.
 
 <a name="CustomJSON.FromBytes"></a>
-### func \(\*CustomJSON\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L701>)
+### func \(\*CustomJSON\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L807>)
 
 ```go
 func (cj *CustomJSON) FromBytes(r *bytes.Reader) error
@@ -1521,7 +3025,7 @@ func (cj *CustomJSON) FromBytes(r *bytes.Reader) error
 FromBytes deserializes a CustomJSON from binary bytes \(after op ID has been read\).
 
 <a name="CustomJSON.ToDict"></a>
-### func \(\*CustomJSON\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L660>)
+### func \(\*CustomJSON\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L766>)
 
 ```go
 func (cj *CustomJSON) ToDict() (string, map[string]any)
@@ -1530,7 +3034,7 @@ func (cj *CustomJSON) ToDict() (string, map[string]any)
 ToDict returns the operation as a dictionary.
 
 <a name="DelegateVestingShares"></a>
-## type [DelegateVestingShares](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L338-L342>)
+## type [DelegateVestingShares](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L614-L618>)
 
 DelegateVestingShares represents a delegate\_vesting\_shares operation.
 
@@ -1543,7 +3047,7 @@ type DelegateVestingShares struct {
 ```
 
 <a name="DelegateVestingShares.Bytes"></a>
-### func \(\*DelegateVestingShares\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L352>)
+### func \(\*DelegateVestingShares\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L628>)
 
 ```go
 func (dvs *DelegateVestingShares) Bytes() ([]byte, error)
@@ -1552,7 +3056,7 @@ func (dvs *DelegateVestingShares) Bytes() ([]byte, error)
 
 
 <a name="DelegateVestingShares.FromBytes"></a>
-### func \(\*DelegateVestingShares\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L379>)
+### func \(\*DelegateVestingShares\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L655>)
 
 ```go
 func (dvs *DelegateVestingShares) FromBytes(r *bytes.Reader) error
@@ -1561,7 +3065,7 @@ func (dvs *DelegateVestingShares) FromBytes(r *bytes.Reader) error
 FromBytes deserializes DelegateVestingShares from binary bytes.
 
 <a name="DelegateVestingShares.ToDict"></a>
-### func \(\*DelegateVestingShares\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L344>)
+### func \(\*DelegateVestingShares\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L620>)
 
 ```go
 func (dvs *DelegateVestingShares) ToDict() (string, map[string]any)
@@ -1570,7 +3074,7 @@ func (dvs *DelegateVestingShares) ToDict() (string, map[string]any)
 
 
 <a name="DeleteComment"></a>
-## type [DeleteComment](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L218-L221>)
+## type [DeleteComment](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L230-L233>)
 
 DeleteComment represents a delete\_comment operation.
 
@@ -1582,7 +3086,7 @@ type DeleteComment struct {
 ```
 
 <a name="DeleteComment.Bytes"></a>
-### func \(\*DeleteComment\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L230>)
+### func \(\*DeleteComment\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L242>)
 
 ```go
 func (dc *DeleteComment) Bytes() ([]byte, error)
@@ -1591,7 +3095,7 @@ func (dc *DeleteComment) Bytes() ([]byte, error)
 
 
 <a name="DeleteComment.FromBytes"></a>
-### func \(\*DeleteComment\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L246>)
+### func \(\*DeleteComment\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L258>)
 
 ```go
 func (dc *DeleteComment) FromBytes(r *bytes.Reader) error
@@ -1600,7 +3104,7 @@ func (dc *DeleteComment) FromBytes(r *bytes.Reader) error
 FromBytes deserializes DeleteComment from binary bytes.
 
 <a name="DeleteComment.ToDict"></a>
-### func \(\*DeleteComment\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L223>)
+### func \(\*DeleteComment\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L235>)
 
 ```go
 func (dc *DeleteComment) ToDict() (string, map[string]any)
@@ -1609,7 +3113,7 @@ func (dc *DeleteComment) ToDict() (string, map[string]any)
 
 
 <a name="Follow"></a>
-## type [Follow](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L719-L723>)
+## type [Follow](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L825-L829>)
 
 Follow represents a follow operation via custom JSON.
 
@@ -1622,7 +3126,7 @@ type Follow struct {
 ```
 
 <a name="Follow.Bytes"></a>
-### func \(\*Follow\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L744>)
+### func \(\*Follow\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L850>)
 
 ```go
 func (f *Follow) Bytes() ([]byte, error)
@@ -1631,7 +3135,7 @@ func (f *Follow) Bytes() ([]byte, error)
 Bytes returns the binary representation of the follow operation.
 
 <a name="Follow.FromBytes"></a>
-### func \(\*Follow\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L767>)
+### func \(\*Follow\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L873>)
 
 ```go
 func (f *Follow) FromBytes(r *bytes.Reader) error
@@ -1640,7 +3144,7 @@ func (f *Follow) FromBytes(r *bytes.Reader) error
 FromBytes deserializes a Follow from binary bytes \(after op ID has been read\). Follow is a CustomJSON wrapper, so this delegates to CustomJSON deserialization.
 
 <a name="Follow.ToDict"></a>
-### func \(\*Follow\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L726>)
+### func \(\*Follow\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L832>)
 
 ```go
 func (f *Follow) ToDict() (string, map[string]any)
@@ -1648,8 +3152,51 @@ func (f *Follow) ToDict() (string, map[string]any)
 
 ToDict returns the operation as a dictionary.
 
+<a name="LimitOrderCreate"></a>
+## type [LimitOrderCreate](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L988-L995>)
+
+LimitOrderCreate represents a limit\_order\_create operation on the internal HIVE/HBD market \(op id 5\).
+
+```go
+type LimitOrderCreate struct {
+    Owner        string    `json:"owner"`
+    OrderID      uint32    `json:"orderid"`
+    AmountToSell string    `json:"amount_to_sell"` // e.g. "1.000 HIVE"
+    MinToReceive string    `json:"min_to_receive"` // e.g. "0.250 HBD"
+    FillOrKill   bool      `json:"fill_or_kill"`
+    Expiration   time.Time `json:"expiration"`
+}
+```
+
+<a name="LimitOrderCreate.Bytes"></a>
+### func \(\*LimitOrderCreate\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L1010>)
+
+```go
+func (lo *LimitOrderCreate) Bytes() ([]byte, error)
+```
+
+Bytes returns the binary wire serialization of LimitOrderCreate.
+
+<a name="LimitOrderCreate.FromBytes"></a>
+### func \(\*LimitOrderCreate\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L1061>)
+
+```go
+func (lo *LimitOrderCreate) FromBytes(r *bytes.Reader) error
+```
+
+FromBytes deserializes LimitOrderCreate from binary bytes \(after op ID has been read\).
+
+<a name="LimitOrderCreate.ToDict"></a>
+### func \(\*LimitOrderCreate\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L998>)
+
+```go
+func (lo *LimitOrderCreate) ToDict() (string, map[string]any)
+```
+
+ToDict returns the JSON representation of LimitOrderCreate.
+
 <a name="Operation"></a>
-## type [Operation](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L44-L49>)
+## type [Operation](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L58-L63>)
 
 Operation is an interface for all Hive operations.
 
@@ -1675,7 +3222,7 @@ type RPCClient interface {
 ```
 
 <a name="RecurrentTransfer"></a>
-## type [RecurrentTransfer](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L449-L456>)
+## type [RecurrentTransfer](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L725-L732>)
 
 RecurrentTransfer represents a recurrent\_transfer operation.
 
@@ -1691,7 +3238,7 @@ type RecurrentTransfer struct {
 ```
 
 <a name="RecurrentTransfer.Bytes"></a>
-### func \(\*RecurrentTransfer\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L470>)
+### func \(\*RecurrentTransfer\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L746>)
 
 ```go
 func (rt *RecurrentTransfer) Bytes() ([]byte, error)
@@ -1700,7 +3247,7 @@ func (rt *RecurrentTransfer) Bytes() ([]byte, error)
 
 
 <a name="RecurrentTransfer.FromBytes"></a>
-### func \(\*RecurrentTransfer\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L512>)
+### func \(\*RecurrentTransfer\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L788>)
 
 ```go
 func (rt *RecurrentTransfer) FromBytes(r *bytes.Reader) error
@@ -1709,7 +3256,7 @@ func (rt *RecurrentTransfer) FromBytes(r *bytes.Reader) error
 FromBytes deserializes RecurrentTransfer from binary bytes.
 
 <a name="RecurrentTransfer.ToDict"></a>
-### func \(\*RecurrentTransfer\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L458>)
+### func \(\*RecurrentTransfer\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L734>)
 
 ```go
 func (rt *RecurrentTransfer) ToDict() (string, map[string]any)
@@ -1717,8 +3264,49 @@ func (rt *RecurrentTransfer) ToDict() (string, map[string]any)
 
 
 
+<a name="SetWithdrawVestingRoute"></a>
+## type [SetWithdrawVestingRoute](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L371-L376>)
+
+SetWithdrawVestingRoute represents a set\_withdraw\_vesting\_route operation \(op id 20\).
+
+```go
+type SetWithdrawVestingRoute struct {
+    FromAccount string `json:"from_account"`
+    ToAccount   string `json:"to_account"`
+    Percent     uint16 `json:"percent"`
+    AutoVest    bool   `json:"auto_vest"`
+}
+```
+
+<a name="SetWithdrawVestingRoute.Bytes"></a>
+### func \(\*SetWithdrawVestingRoute\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L387>)
+
+```go
+func (sr *SetWithdrawVestingRoute) Bytes() ([]byte, error)
+```
+
+
+
+<a name="SetWithdrawVestingRoute.FromBytes"></a>
+### func \(\*SetWithdrawVestingRoute\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L411>)
+
+```go
+func (sr *SetWithdrawVestingRoute) FromBytes(r *bytes.Reader) error
+```
+
+FromBytes deserializes SetWithdrawVestingRoute from binary bytes \(after op ID has been read\).
+
+<a name="SetWithdrawVestingRoute.ToDict"></a>
+### func \(\*SetWithdrawVestingRoute\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L378>)
+
+```go
+func (sr *SetWithdrawVestingRoute) ToDict() (string, map[string]any)
+```
+
+
+
 <a name="Transaction"></a>
-## type [Transaction](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L34-L41>)
+## type [Transaction](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L48-L55>)
 
 Transaction represents a Hive transaction.
 
@@ -1734,7 +3322,7 @@ type Transaction struct {
 ```
 
 <a name="NewTransaction"></a>
-### func [NewTransaction](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L52>)
+### func [NewTransaction](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L66>)
 
 ```go
 func NewTransaction(api RPCClient) *Transaction
@@ -1743,7 +3331,7 @@ func NewTransaction(api RPCClient) *Transaction
 NewTransaction creates a new Transaction.
 
 <a name="TransactionFromBytes"></a>
-### func [TransactionFromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L519>)
+### func [TransactionFromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L613>)
 
 ```go
 func TransactionFromBytes(data []byte) (*Transaction, error)
@@ -1751,8 +3339,21 @@ func TransactionFromBytes(data []byte) (*Transaction, error)
 
 TransactionFromBytes deserializes a Transaction from binary bytes.
 
+<a name="Transaction.AddSignature"></a>
+### func \(\*Transaction\) [AddSignature](<https://github.com/srbde/hive-anther/blob/main/transaction/held.go#L104>)
+
+```go
+func (tx *Transaction) AddSignature(wif, chainID string) error
+```
+
+AddSignature signs a prepared transaction, keeping the signatures it already has. It never fetches or changes anything else, so what was reviewed is what gets signed. chainID is the signer's own configured Hive chain id, not one taken from whoever sent the transaction.
+
+It refuses a transaction that is not prepared, one that has expired or expires more than 24 hours from now by the local clock \(a node would take it later, when you no longer expect it\), and a key that has already signed.
+
+Review every operation before signing, including the raw JSON of any custom\_json: a signature approves all of them together, and it cannot be withdrawn \(see Prepare\).
+
 <a name="Transaction.AppendOp"></a>
-### func \(\*Transaction\) [AppendOp](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L61>)
+### func \(\*Transaction\) [AppendOp](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L75>)
 
 ```go
 func (tx *Transaction) AppendOp(op Operation)
@@ -1761,7 +3362,7 @@ func (tx *Transaction) AppendOp(op Operation)
 AppendOp appends an operation to the transaction.
 
 <a name="Transaction.Broadcast"></a>
-### func \(\*Transaction\) [Broadcast](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L150>)
+### func \(\*Transaction\) [Broadcast](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L197>)
 
 ```go
 func (tx *Transaction) Broadcast() (any, error)
@@ -1770,7 +3371,7 @@ func (tx *Transaction) Broadcast() (any, error)
 Broadcast the transaction to the network.
 
 <a name="Transaction.Bytes"></a>
-### func \(\*Transaction\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L197>)
+### func \(\*Transaction\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L253>)
 
 ```go
 func (tx *Transaction) Bytes() ([]byte, error)
@@ -1778,8 +3379,17 @@ func (tx *Transaction) Bytes() ([]byte, error)
 
 Bytes returns the serialized transaction bytes \(for signing\)
 
+<a name="Transaction.Digest"></a>
+### func \(\*Transaction\) [Digest](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L134>)
+
+```go
+func (tx *Transaction) Digest(chainID string) ([32]byte, error)
+```
+
+Digest returns the 32\-byte signing digest SHA\-256\(chainID || tx.Bytes\(\)\).
+
 <a name="Transaction.ID"></a>
-### func \(\*Transaction\) [ID](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L140>)
+### func \(\*Transaction\) [ID](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L187>)
 
 ```go
 func (tx *Transaction) ID() (string, error)
@@ -1787,26 +3397,106 @@ func (tx *Transaction) ID() (string, error)
 
 ID calculates and returns the transaction ID \(first 20 bytes of SHA\-256 hash of serialized transaction bytes\).
 
+<a name="Transaction.MarshalJSON"></a>
+### func \(Transaction\) [MarshalJSON](<https://github.com/srbde/hive-anther/blob/main/transaction/json.go#L57>)
+
+```go
+func (tx Transaction) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON writes the transaction as Hive's own \(condenser\) JSON, signed or not. The output is a secret if it carries signatures: see Prepare.
+
+Only transfer and custom\_json operations can be saved so far, and only a transaction that UnmarshalJSON would read back to the same bytes: strings must be valid UTF\-8, amounts written as Hive writes them \("1.000 HIVE"\), and required auths sorted without repeats.
+
+The text is for saving and passing on, not for posting to a node as it is: encoding/json writes \<, \>, & and the line and paragraph separators as \\u escapes, which hived misreads, so that it would see other bytes than were signed. Send a transaction with this module's client, which undoes those escapes.
+
+<a name="Transaction.Prepare"></a>
+### func \(\*Transaction\) [Prepare](<https://github.com/srbde/hive-anther/blob/main/transaction/held.go#L45>)
+
+```go
+func (tx *Transaction) Prepare(expireIn time.Duration) error
+```
+
+Prepare sets the reference block and the expiration of an unsigned transaction that will be held before it is broadcast. The reference block is the last irreversible one, so the transaction does not depend on a block that could be forked out, and the expiration is expireIn after the head block's time. expireIn runs from one second to MaxExpireIn; Sign alone gives 60 seconds, and a longer life only comes from calling Prepare.
+
+Once a signed copy has left your hands:
+
+- It cannot be cancelled. Anyone holding it with enough signatures can broadcast it until it expires. Only changing the signing key stops it.
+- Treat it as a secret, including while signatures are still missing.
+- A node keeps it pending for at most an hour, whatever its expiration, so it may need sending again.
+- A "duplicate transaction" error does not prove it is in a block: a node also answers that for one that is only pending. Client.LocateTransaction looks it up.
+
 <a name="Transaction.Sign"></a>
-### func \(\*Transaction\) [Sign](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L66>)
+### func \(\*Transaction\) [Sign](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L80>)
 
 ```go
 func (tx *Transaction) Sign(wif string) error
 ```
 
-Sign the transaction with a private key in WIF format.
+Sign the transaction with a private key in WIF format using the default Hive mainnet chain ID.
 
 <a name="Transaction.SignMany"></a>
-### func \(\*Transaction\) [SignMany](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L92>)
+### func \(\*Transaction\) [SignMany](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L119>)
 
 ```go
 func (tx *Transaction) SignMany(wifKeys []string) error
 ```
 
-SignMany signs the transaction with multiple WIF keys.
+SignMany signs the transaction with multiple WIF keys using the default Hive mainnet chain ID.
+
+<a name="Transaction.SignManyWithChainID"></a>
+### func \(\*Transaction\) [SignManyWithChainID](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L124>)
+
+```go
+func (tx *Transaction) SignManyWithChainID(wifKeys []string, chainID string) error
+```
+
+SignManyWithChainID signs the transaction with multiple WIF keys and a custom chain ID.
+
+<a name="Transaction.SignWithChainID"></a>
+### func \(\*Transaction\) [SignWithChainID](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L89>)
+
+```go
+func (tx *Transaction) SignWithChainID(wif string, chainID string) error
+```
+
+SignWithChainID signs the transaction with a private key in WIF format and a custom chain ID.
+
+A reference block or expiration that is not set \(RefBlockPrefix or Expiration is zero\) is fetched through API before signing; whatever is already set is kept. A RefBlockNum of zero is a real value.
+
+<a name="Transaction.Signers"></a>
+### func \(\*Transaction\) [Signers](<https://github.com/srbde/hive-anther/blob/main/transaction/held.go#L148>)
+
+```go
+func (tx *Transaction) Signers(chainID string) ([]string, error)
+```
+
+Signers returns the public key behind each signature, in order.
+
+A signature made for another chain id or another transaction still yields a key, only an unrelated one. So a listed key means something only when it is one you expect, and whether the keys are enough for the operations is for Hive to decide.
+
+<a name="Transaction.ToDict"></a>
+### func \(\*Transaction\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L230>)
+
+```go
+func (tx *Transaction) ToDict() map[string]any
+```
+
+ToDict converts the transaction to its JSON\-RPC dictionary representation.
+
+<a name="Transaction.UnmarshalJSON"></a>
+### func \(\*Transaction\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/transaction/json.go#L126>)
+
+```go
+func (tx *Transaction) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON reads Hive \(condenser\) transaction JSON, strictly, because its result may be signed: every field must be present exactly once and spelled exactly, and unknown fields or operations, extensions, nulls, invalid UTF\-8 and unsorted required auths are errors. Only transfer and custom\_json operations are read so far. API is left as it is, and nothing is changed on error.
+
+The contents of a custom\_json's json string are not looked at. Signatures are not verified: see Signers.
 
 <a name="Transaction.VerifyAuthority"></a>
-### func \(\*Transaction\) [VerifyAuthority](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L102>)
+### func \(\*Transaction\) [VerifyAuthority](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L149>)
 
 ```go
 func (tx *Transaction) VerifyAuthority(auth *Authority, chainID string) (bool, error)
@@ -1815,7 +3505,7 @@ func (tx *Transaction) VerifyAuthority(auth *Authority, chainID string) (bool, e
 VerifyAuthority verifies if the accumulated signatures satisfy the provided authority's threshold using direct key auths.
 
 <a name="Transfer"></a>
-## type [Transfer](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L345-L350>)
+## type [Transfer](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L410-L415>)
 
 Transfer represents a transfer operation.
 
@@ -1829,7 +3519,7 @@ type Transfer struct {
 ```
 
 <a name="Transfer.Bytes"></a>
-### func \(\*Transfer\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L364>)
+### func \(\*Transfer\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L429>)
 
 ```go
 func (t *Transfer) Bytes() ([]byte, error)
@@ -1838,7 +3528,7 @@ func (t *Transfer) Bytes() ([]byte, error)
 Bytes returns the binary representation for wire protocol serialization This is used during transaction signing and handles HIVE\-\>STEEM conversion
 
 <a name="Transfer.FromBytes"></a>
-### func \(\*Transfer\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L399>)
+### func \(\*Transfer\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L464>)
 
 ```go
 func (t *Transfer) FromBytes(r *bytes.Reader) error
@@ -1847,7 +3537,7 @@ func (t *Transfer) FromBytes(r *bytes.Reader) error
 FromBytes deserializes a Transfer from binary bytes \(after op ID has been read\).
 
 <a name="Transfer.ToDict"></a>
-### func \(\*Transfer\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L353>)
+### func \(\*Transfer\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L418>)
 
 ```go
 func (t *Transfer) ToDict() (string, map[string]any)
@@ -1855,8 +3545,91 @@ func (t *Transfer) ToDict() (string, map[string]any)
 
 ToDict returns the operation as a dictionary.
 
+<a name="TransferFromSavings"></a>
+## type [TransferFromSavings](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L502-L508>)
+
+TransferFromSavings represents a transfer\_from\_savings operation \(op id 33\).
+
+```go
+type TransferFromSavings struct {
+    From      string `json:"from"`
+    RequestID uint32 `json:"request_id"`
+    To        string `json:"to"`
+    Amount    string `json:"amount"`
+    Memo      string `json:"memo"`
+}
+```
+
+<a name="TransferFromSavings.Bytes"></a>
+### func \(\*TransferFromSavings\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L520>)
+
+```go
+func (tfs *TransferFromSavings) Bytes() ([]byte, error)
+```
+
+
+
+<a name="TransferFromSavings.FromBytes"></a>
+### func \(\*TransferFromSavings\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L551>)
+
+```go
+func (tfs *TransferFromSavings) FromBytes(r *bytes.Reader) error
+```
+
+FromBytes deserializes TransferFromSavings from binary bytes \(after op ID has been read\).
+
+<a name="TransferFromSavings.ToDict"></a>
+### func \(\*TransferFromSavings\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L510>)
+
+```go
+func (tfs *TransferFromSavings) ToDict() (string, map[string]any)
+```
+
+
+
+<a name="TransferToSavings"></a>
+## type [TransferToSavings](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L438-L443>)
+
+TransferToSavings represents a transfer\_to\_savings operation \(op id 32\).
+
+```go
+type TransferToSavings struct {
+    From   string `json:"from"`
+    To     string `json:"to"`
+    Amount string `json:"amount"`
+    Memo   string `json:"memo"`
+}
+```
+
+<a name="TransferToSavings.Bytes"></a>
+### func \(\*TransferToSavings\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L454>)
+
+```go
+func (ts *TransferToSavings) Bytes() ([]byte, error)
+```
+
+
+
+<a name="TransferToSavings.FromBytes"></a>
+### func \(\*TransferToSavings\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L482>)
+
+```go
+func (ts *TransferToSavings) FromBytes(r *bytes.Reader) error
+```
+
+FromBytes deserializes TransferToSavings from binary bytes \(after op ID has been read\).
+
+<a name="TransferToSavings.ToDict"></a>
+### func \(\*TransferToSavings\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L445>)
+
+```go
+func (ts *TransferToSavings) ToDict() (string, map[string]any)
+```
+
+
+
 <a name="TransferToVesting"></a>
-## type [TransferToVesting](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L251-L255>)
+## type [TransferToVesting](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L263-L267>)
 
 TransferToVesting represents a transfer\_to\_vesting operation.
 
@@ -1869,7 +3642,7 @@ type TransferToVesting struct {
 ```
 
 <a name="TransferToVesting.Bytes"></a>
-### func \(\*TransferToVesting\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L265>)
+### func \(\*TransferToVesting\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L277>)
 
 ```go
 func (tv *TransferToVesting) Bytes() ([]byte, error)
@@ -1878,16 +3651,16 @@ func (tv *TransferToVesting) Bytes() ([]byte, error)
 
 
 <a name="TransferToVesting.FromBytes"></a>
-### func \(\*TransferToVesting\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L292>)
+### func \(\*TransferToVesting\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L304>)
 
 ```go
 func (tv *TransferToVesting) FromBytes(r *bytes.Reader) error
 ```
 
-FromBytes deserializes TransferToVesting from binary bytes.
+FromBytes deserializes TransferToVesting from binary bytes \(after op ID has been read\).
 
 <a name="TransferToVesting.ToDict"></a>
-### func \(\*TransferToVesting\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L257>)
+### func \(\*TransferToVesting\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L269>)
 
 ```go
 func (tv *TransferToVesting) ToDict() (string, map[string]any)
@@ -1896,7 +3669,7 @@ func (tv *TransferToVesting) ToDict() (string, map[string]any)
 
 
 <a name="Vote"></a>
-## type [Vote](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L289-L294>)
+## type [Vote](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L354-L359>)
 
 Vote represents a vote operation.
 
@@ -1910,7 +3683,7 @@ type Vote struct {
 ```
 
 <a name="Vote.Bytes"></a>
-### func \(\*Vote\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L307>)
+### func \(\*Vote\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L372>)
 
 ```go
 func (v *Vote) Bytes() ([]byte, error)
@@ -1919,7 +3692,7 @@ func (v *Vote) Bytes() ([]byte, error)
 Bytes returns the binary representation of the vote operation.
 
 <a name="Vote.FromBytes"></a>
-### func \(\*Vote\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L330>)
+### func \(\*Vote\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L395>)
 
 ```go
 func (v *Vote) FromBytes(r *bytes.Reader) error
@@ -1928,7 +3701,7 @@ func (v *Vote) FromBytes(r *bytes.Reader) error
 FromBytes deserializes a Vote from binary bytes \(after op ID has been read\).
 
 <a name="Vote.ToDict"></a>
-### func \(\*Vote\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L297>)
+### func \(\*Vote\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/transaction.go#L362>)
 
 ```go
 func (v *Vote) ToDict() (string, map[string]any)
@@ -1937,7 +3710,7 @@ func (v *Vote) ToDict() (string, map[string]any)
 ToDict returns the operation as a dictionary.
 
 <a name="WithdrawVesting"></a>
-## type [WithdrawVesting](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L297-L300>)
+## type [WithdrawVesting](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L321-L324>)
 
 WithdrawVesting represents a withdraw\_vesting operation.
 
@@ -1949,7 +3722,7 @@ type WithdrawVesting struct {
 ```
 
 <a name="WithdrawVesting.Bytes"></a>
-### func \(\*WithdrawVesting\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L309>)
+### func \(\*WithdrawVesting\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L333>)
 
 ```go
 func (wv *WithdrawVesting) Bytes() ([]byte, error)
@@ -1958,16 +3731,16 @@ func (wv *WithdrawVesting) Bytes() ([]byte, error)
 
 
 <a name="WithdrawVesting.FromBytes"></a>
-### func \(\*WithdrawVesting\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L333>)
+### func \(\*WithdrawVesting\) [FromBytes](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L357>)
 
 ```go
 func (wv *WithdrawVesting) FromBytes(r *bytes.Reader) error
 ```
 
-FromBytes deserializes WithdrawVesting from binary bytes.
+FromBytes deserializes WithdrawVesting from binary bytes \(after op ID has been read\).
 
 <a name="WithdrawVesting.ToDict"></a>
-### func \(\*WithdrawVesting\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L302>)
+### func \(\*WithdrawVesting\) [ToDict](<https://github.com/srbde/hive-anther/blob/main/transaction/operations.go#L326>)
 
 ```go
 func (wv *WithdrawVesting) ToDict() (string, map[string]any)
@@ -1990,6 +3763,7 @@ Package types defines the core structures and types used across the Anther libra
 - [type Amount](<#Amount>)
   - [func AmountFromBytes\(r \*bytes.Reader\) \(\*Amount, error\)](<#AmountFromBytes>)
   - [func NewAmount\(value float64, symbol string\) \*Amount](<#NewAmount>)
+  - [func NewAmountFromSatoshis\(satoshis int64, precision uint8, symbol string\) \(\*Amount, error\)](<#NewAmountFromSatoshis>)
   - [func ParseAmount\(s string\) \(\*Amount, error\)](<#ParseAmount>)
   - [func \(a \*Amount\) Bytes\(\) \(\[\]byte, error\)](<#Amount.Bytes>)
   - [func \(a \*Amount\) String\(\) string](<#Amount.String>)
@@ -2013,6 +3787,7 @@ Package types defines the core structures and types used across the Anther libra
   - [func \(ot \*OperationTuple\) UnmarshalJSON\(data \[\]byte\) error](<#OperationTuple.UnmarshalJSON>)
 - [type Price](<#Price>)
 - [type RCInfo](<#RCInfo>)
+- [type SavingsWithdraw](<#SavingsWithdraw>)
 - [type Time](<#Time>)
   - [func \(ht Time\) MarshalJSON\(\) \(\[\]byte, error\)](<#Time.MarshalJSON>)
   - [func \(ht Time\) String\(\) string](<#Time.String>)
@@ -2021,6 +3796,7 @@ Package types defines the core structures and types used across the Anther libra
 - [type TransactionInBlock](<#TransactionInBlock>)
 - [type TransferOperation](<#TransferOperation>)
 - [type VestingDelegation](<#VestingDelegation>)
+- [type WithdrawRoute](<#WithdrawRoute>)
 
 
 ## Variables
@@ -2042,7 +3818,9 @@ var (
 ```go
 var AssetMetadata = map[string]map[string]any{
     "HIVE":  {"precision": int64(3)},
+    "STEEM": {"precision": int64(3)},
     "HBD":   {"precision": int64(3)},
+    "SBD":   {"precision": int64(3)},
     "VESTS": {"precision": int64(6)},
 }
 ```
@@ -2066,7 +3844,7 @@ var WireSymbolAliases = map[string]string{
 ```
 
 <a name="AccountData"></a>
-## type [AccountData](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L243-L256>)
+## type [AccountData](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L395-L408>)
 
 AccountData represents Hive account query results.
 
@@ -2088,19 +3866,22 @@ type AccountData struct {
 ```
 
 <a name="Amount"></a>
-## type [Amount](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L58-L61>)
+## type [Amount](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L61-L67>)
 
-Amount represents a Hive asset \(e.g., "100.000 HIVE"\).
+Amount represents a Hive asset \(e.g., "100.000 HIVE" or "500000.123456 VESTS"\). ParseAmount, AmountFromBytes, and NewAmountFromSatoshis preserve exact integer base units in Satoshis/Precision without float64 rounding loss.
 
 ```go
 type Amount struct {
-    Value  float64
-    Symbol string
+    Value     float64
+    Symbol    string
+    Satoshis  int64
+    Precision uint8
+    // contains filtered or unexported fields
 }
 ```
 
 <a name="AmountFromBytes"></a>
-### func [AmountFromBytes](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L168>)
+### func [AmountFromBytes](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L304>)
 
 ```go
 func AmountFromBytes(r *bytes.Reader) (*Amount, error)
@@ -2109,25 +3890,34 @@ func AmountFromBytes(r *bytes.Reader) (*Amount, error)
 AmountFromBytes deserializes an Amount from binary wire format. Format: int64 LE \(satoshis\) \+ uint8 \(precision\) \+ 7 bytes \(symbol, null\-padded\).
 
 <a name="NewAmount"></a>
-### func [NewAmount](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L84>)
+### func [NewAmount](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L108>)
 
 ```go
 func NewAmount(value float64, symbol string) *Amount
 ```
 
-NewAmount creates a new Amount from a value and symbol.
+NewAmount creates a new Amount from a float64 value and symbol.
+
+<a name="NewAmountFromSatoshis"></a>
+### func [NewAmountFromSatoshis](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L116>)
+
+```go
+func NewAmountFromSatoshis(satoshis int64, precision uint8, symbol string) (*Amount, error)
+```
+
+NewAmountFromSatoshis creates an exact Amount from integer base units, precision, and symbol.
 
 <a name="ParseAmount"></a>
-### func [ParseAmount](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L92>)
+### func [ParseAmount](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L134>)
 
 ```go
 func ParseAmount(s string) (*Amount, error)
 ```
 
-ParseAmount parses a string like "100.000 HIVE" into an Amount.
+ParseAmount parses a string like "100.000 HIVE" or "500000.123456 VESTS" into an exact Amount.
 
 <a name="Amount.Bytes"></a>
-### func \(\*Amount\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L116>)
+### func \(\*Amount\) [Bytes](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L255>)
 
 ```go
 func (a *Amount) Bytes() ([]byte, error)
@@ -2136,16 +3926,16 @@ func (a *Amount) Bytes() ([]byte, error)
 Bytes returns the binary representation of the amount for wire serialization. This handles the HIVE\-\>STEEM and HBD\-\>SBD conversion for signing.
 
 <a name="Amount.String"></a>
-### func \(\*Amount\) [String](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L110>)
+### func \(\*Amount\) [String](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L224>)
 
 ```go
 func (a *Amount) String() string
 ```
 
-String returns the string representation of the amount.
+String returns the formatted string representation of the amount using its asset precision.
 
 <a name="AppliedOperation"></a>
-## type [AppliedOperation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L560-L567>)
+## type [AppliedOperation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L712-L719>)
 
 AppliedOperation represents an operation applied to the blockchain.
 
@@ -2161,7 +3951,7 @@ type AppliedOperation struct {
 ```
 
 <a name="Authority"></a>
-## type [Authority](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L261-L265>)
+## type [Authority](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L413-L417>)
 
 Authority represents Hive's weighted\-key/account voting threshold model, used both for interpreting an account's owner/active/posting authorities \(read side\) and for building operations that set them, such as account\_update \(write side, see the transaction package\).
 
@@ -2174,7 +3964,7 @@ type Authority struct {
 ```
 
 <a name="Authority.MarshalJSON"></a>
-### func \(Authority\) [MarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L328>)
+### func \(Authority\) [MarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L480>)
 
 ```go
 func (a Authority) MarshalJSON() ([]byte, error)
@@ -2183,7 +3973,7 @@ func (a Authority) MarshalJSON() ([]byte, error)
 MarshalJSON customizes marshaling for Authority to emit Hive's tuple\-array wire format for account\_auths/key\_auths instead of the default JSON object encoding of a Go map.
 
 <a name="Authority.UnmarshalJSON"></a>
-### func \(\*Authority\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L307>)
+### func \(\*Authority\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L459>)
 
 ```go
 func (a *Authority) UnmarshalJSON(data []byte) error
@@ -2192,7 +3982,7 @@ func (a *Authority) UnmarshalJSON(data []byte) error
 UnmarshalJSON customizes unmarshaling for Authority to parse Hive's tuple\-array wire format for account\_auths/key\_auths into weight maps.
 
 <a name="Block"></a>
-## type [Block](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L546-L557>)
+## type [Block](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L698-L709>)
 
 Block represents a full signed Hive block.
 
@@ -2212,7 +4002,7 @@ type Block struct {
 ```
 
 <a name="BlockHeader"></a>
-## type [BlockHeader](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L347-L353>)
+## type [BlockHeader](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L499-L505>)
 
 BlockHeader represents the header of a Hive block.
 
@@ -2227,7 +4017,7 @@ type BlockHeader struct {
 ```
 
 <a name="ChainProperties"></a>
-## type [ChainProperties](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L570-L574>)
+## type [ChainProperties](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L722-L726>)
 
 ChainProperties represents the blockchain configuration properties.
 
@@ -2240,7 +4030,7 @@ type ChainProperties struct {
 ```
 
 <a name="CustomJSONOperation"></a>
-## type [CustomJSONOperation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L377-L382>)
+## type [CustomJSONOperation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L529-L534>)
 
 CustomJSONOperation contains the Hive\-generic fields of a custom\_json operation.
 
@@ -2254,7 +4044,7 @@ type CustomJSONOperation struct {
 ```
 
 <a name="DynamicGlobalProperties"></a>
-## type [DynamicGlobalProperties](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L198-L205>)
+## type [DynamicGlobalProperties](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L350-L357>)
 
 DynamicGlobalProperties represents the dynamic global properties of the Hive blockchain.
 
@@ -2270,7 +4060,7 @@ type DynamicGlobalProperties struct {
 ```
 
 <a name="HistoryItem"></a>
-## type [HistoryItem](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L583-L586>)
+## type [HistoryItem](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L735-L738>)
 
 HistoryItem represents an entry in the account history.
 
@@ -2282,7 +4072,7 @@ type HistoryItem struct {
 ```
 
 <a name="HistoryItem.UnmarshalJSON"></a>
-### func \(\*HistoryItem\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L589>)
+### func \(\*HistoryItem\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L741>)
 
 ```go
 func (h *HistoryItem) UnmarshalJSON(data []byte) error
@@ -2291,7 +4081,7 @@ func (h *HistoryItem) UnmarshalJSON(data []byte) error
 UnmarshalJSON customizes unmarshaling for HistoryItem to parse the \[seq, op\] array format.
 
 <a name="Manabar"></a>
-## type [Manabar](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L208-L211>)
+## type [Manabar](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L360-L363>)
 
 Manabar represents a player's voting or RC mana bar.
 
@@ -2303,7 +4093,7 @@ type Manabar struct {
 ```
 
 <a name="Manabar.UnmarshalJSON"></a>
-### func \(\*Manabar\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L214>)
+### func \(\*Manabar\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L366>)
 
 ```go
 func (m *Manabar) UnmarshalJSON(data []byte) error
@@ -2312,7 +4102,7 @@ func (m *Manabar) UnmarshalJSON(data []byte) error
 UnmarshalJSON customizes unmarshaling for Manabar to support both string and numeric current\_mana.
 
 <a name="OperationTuple"></a>
-## type [OperationTuple](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L356>)
+## type [OperationTuple](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L508>)
 
 OperationTuple represents an operation inside a block transaction: \[op\_name, op\_data\]
 
@@ -2321,7 +4111,7 @@ type OperationTuple []any
 ```
 
 <a name="OperationTuple.CustomJSON"></a>
-### func \(OperationTuple\) [CustomJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L453>)
+### func \(OperationTuple\) [CustomJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L605>)
 
 ```go
 func (ot OperationTuple) CustomJSON() (CustomJSONOperation, bool, error)
@@ -2330,7 +4120,7 @@ func (ot OperationTuple) CustomJSON() (CustomJSONOperation, bool, error)
 CustomJSON extracts a typed custom\_json operation without interpreting its application\-specific JSON payload.
 
 <a name="OperationTuple.CustomJSONID"></a>
-### func \(OperationTuple\) [CustomJSONID](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L410>)
+### func \(OperationTuple\) [CustomJSONID](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L562>)
 
 ```go
 func (ot OperationTuple) CustomJSONID() (string, bool)
@@ -2339,7 +4129,7 @@ func (ot OperationTuple) CustomJSONID() (string, bool)
 CustomJSONID returns the id field of a custom\_json operation tuple, if this tuple represents a custom\_json operation with a string id. The second return value is false for any other operation type or if the id field is missing/non\-string.
 
 <a name="OperationTuple.Transfer"></a>
-### func \(OperationTuple\) [Transfer](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L422>)
+### func \(OperationTuple\) [Transfer](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L574>)
 
 ```go
 func (ot OperationTuple) Transfer() (TransferOperation, bool, error)
@@ -2348,7 +4138,7 @@ func (ot OperationTuple) Transfer() (TransferOperation, bool, error)
 Transfer extracts a typed transfer operation. It returns \(false, nil\) for unrelated operations and distinguishes malformed matching operations with an error.
 
 <a name="OperationTuple.UnmarshalJSON"></a>
-### func \(\*OperationTuple\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L386>)
+### func \(\*OperationTuple\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L538>)
 
 ```go
 func (ot *OperationTuple) UnmarshalJSON(data []byte) error
@@ -2357,7 +4147,7 @@ func (ot *OperationTuple) UnmarshalJSON(data []byte) error
 UnmarshalJSON customizes unmarshaling for OperationTuple to support both legacy array\-based format \[type, value\] and Block API object\-based format \{"type": "...", "value": ...\}.
 
 <a name="Price"></a>
-## type [Price](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L577-L580>)
+## type [Price](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L729-L732>)
 
 Price represents Hive base/quote asset ratio.
 
@@ -2369,7 +4159,7 @@ type Price struct {
 ```
 
 <a name="RCInfo"></a>
-## type [RCInfo](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L337-L344>)
+## type [RCInfo](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L489-L496>)
 
 RCInfo represents a player's Resource Credit information.
 
@@ -2384,8 +4174,25 @@ type RCInfo struct {
 }
 ```
 
+<a name="SavingsWithdraw"></a>
+## type [SavingsWithdraw](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L777-L785>)
+
+SavingsWithdraw represents a pending savings withdrawal initiated from an account.
+
+```go
+type SavingsWithdraw struct {
+    ID        uint64 `json:"id"`
+    From      string `json:"from"`
+    To        string `json:"to"`
+    Memo      string `json:"memo"`
+    RequestID uint32 `json:"request_id"`
+    Amount    string `json:"amount"`
+    Complete  Time   `json:"complete"`
+}
+```
+
 <a name="Time"></a>
-## type [Time](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L17>)
+## type [Time](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L18>)
 
 Time represents a timezone\-naive UTC timestamp returned by the Hive API \(format: "YYYY\-MM\-DDTHH:MM:SS"\).
 
@@ -2394,7 +4201,7 @@ type Time time.Time
 ```
 
 <a name="Time.MarshalJSON"></a>
-### func \(Time\) [MarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L39>)
+### func \(Time\) [MarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L40>)
 
 ```go
 func (ht Time) MarshalJSON() ([]byte, error)
@@ -2403,7 +4210,7 @@ func (ht Time) MarshalJSON() ([]byte, error)
 MarshalJSON customizes marshaling for Time to format as the Hive datetime string.
 
 <a name="Time.String"></a>
-### func \(Time\) [String](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L53>)
+### func \(Time\) [String](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L54>)
 
 ```go
 func (ht Time) String() string
@@ -2412,7 +4219,7 @@ func (ht Time) String() string
 String returns the string representation of types.Time.
 
 <a name="Time.Time"></a>
-### func \(Time\) [Time](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L48>)
+### func \(Time\) [Time](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L49>)
 
 ```go
 func (ht Time) Time() time.Time
@@ -2421,7 +4228,7 @@ func (ht Time) Time() time.Time
 Time converts types.Time back to the standard time.Time.
 
 <a name="Time.UnmarshalJSON"></a>
-### func \(\*Time\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L20>)
+### func \(\*Time\) [UnmarshalJSON](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L21>)
 
 ```go
 func (ht *Time) UnmarshalJSON(b []byte) error
@@ -2430,7 +4237,7 @@ func (ht *Time) UnmarshalJSON(b []byte) error
 UnmarshalJSON customizes unmarshaling for Time to parse the Hive datetime format.
 
 <a name="TransactionInBlock"></a>
-## type [TransactionInBlock](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L536-L543>)
+## type [TransactionInBlock](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L688-L695>)
 
 TransactionInBlock represents a transaction inside a block.
 
@@ -2446,7 +4253,7 @@ type TransactionInBlock struct {
 ```
 
 <a name="TransferOperation"></a>
-## type [TransferOperation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L369-L374>)
+## type [TransferOperation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L521-L526>)
 
 TransferOperation contains the Hive\-generic fields of a transfer operation.
 
@@ -2460,7 +4267,7 @@ type TransferOperation struct {
 ```
 
 <a name="VestingDelegation"></a>
-## type [VestingDelegation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L607-L613>)
+## type [VestingDelegation](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L759-L765>)
 
 VestingDelegation represents a vesting delegation on the Hive blockchain.
 
@@ -2471,6 +4278,21 @@ type VestingDelegation struct {
     Delegatee         string `json:"delegatee"`
     VestingShares     string `json:"vesting_shares"`
     MinDelegationTime Time   `json:"min_delegation_time"`
+}
+```
+
+<a name="WithdrawRoute"></a>
+## type [WithdrawRoute](<https://github.com/srbde/hive-anther/blob/main/types/types.go#L768-L774>)
+
+WithdrawRoute represents a withdraw vesting route entry.
+
+```go
+type WithdrawRoute struct {
+    ID          uint64 `json:"id"`
+    FromAccount string `json:"from_account"`
+    ToAccount   string `json:"to_account"`
+    Percent     uint16 `json:"percent"`
+    AutoVest    bool   `json:"auto_vest"`
 }
 ```
 
@@ -2593,16 +4415,6 @@ import "github.com/srbde/hive-anther/examples/memo-demo"
 
 ```go
 import "github.com/srbde/hive-anther/examples/send"
-```
-
-## Index
-
-
-
-# transfer
-
-```go
-import "github.com/srbde/hive-anther/examples/transfer"
 ```
 
 ## Index

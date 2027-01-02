@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -57,12 +56,15 @@ func (e *BroadcastError) Is(target error) bool {
 	return target == e.Kind
 }
 
-func interpretBroadcastResponse(body map[string]any, txID string, afterEarlierNode bool) (*BroadcastReceipt, string) {
+// isDuplicate reports whether a node refused the transaction as one it already knows.
+func isDuplicate(body map[string]any) bool {
+	errJSON, _ := json.Marshal(body["error"])
+	return strings.Contains(strings.ToLower(string(errJSON)), "duplicate transaction")
+}
+
+func interpretBroadcastResponse(body map[string]any, txID string) (*BroadcastReceipt, string) {
 	if errVal, ok := body["error"]; ok && errVal != nil {
 		errJSON, _ := json.Marshal(errVal)
-		if afterEarlierNode && strings.Contains(strings.ToLower(string(errJSON)), "duplicate transaction") {
-			return &BroadcastReceipt{TxID: txID}, ""
-		}
 		return nil, fmt.Sprintf("RPC error: %s", string(errJSON))
 	}
 
@@ -106,21 +108,15 @@ func jsonUint64(v any) (uint64, bool) {
 	return 0, false
 }
 
-func isConnectError(err error) bool {
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
-		return true
-	}
-	return false
-}
-
 // BroadcastTransactionSynchronous broadcasts tx using condenser_api.broadcast_transaction_synchronous
 // in a single pass over configured nodes (no retry rounds).
 //
-// Success is reported only when a node confirms this exact tx id (and expired != true).
-// A "duplicate transaction" RPC error counts as success only after an earlier node was actually
-// reached (not after a pre-connect dial error). On confirmation, the same signed payload is
-// relayed to a second node in the background.
+// Success is reported only when a node confirms this exact tx id (and expired != true), and
+// the same signed payload is then relayed to a second node in the background.
+//
+// A "duplicate transaction" RPC error is not a confirmation, since a node also answers it for
+// a transaction that is only pending. If no node confirms and one reported a duplicate, the
+// id is looked up with LocateTransaction, and success is reported only if a block holds it.
 //
 // Pre-send failures return an error matching ErrBroadcastNotSent; every failure after the
 // transaction may have left the process returns an error matching ErrBroadcastOutcomeUnknown.
@@ -140,7 +136,7 @@ func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*
 	if err != nil {
 		return nil, &BroadcastError{Kind: ErrBroadcastNotSent, Cause: err}
 	}
-	jsonPayload, err := json.Marshal(payload)
+	jsonPayload, err := encodeRequest(payload)
 	if err != nil {
 		return nil, &BroadcastError{Kind: ErrBroadcastNotSent, Cause: err}
 	}
@@ -155,7 +151,7 @@ func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*
 	c.mutex.Unlock()
 
 	lastErr := "no response"
-	handedToEarlierNode := false
+	duplicate := false
 
 	for i := range n {
 		nodeURL := c.Nodes[(start+i)%n]
@@ -177,9 +173,6 @@ func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
-			if !isConnectError(err) {
-				handedToEarlierNode = true
-			}
 			lastErr = fmt.Sprintf("%s: request error: %v", nodeURL, err)
 			continue
 		}
@@ -192,19 +185,17 @@ func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*
 			return readBodyCapped(resp.Body, resp.ContentLength, c.maxResponseBytes())
 		}()
 		if readErr != nil {
-			handedToEarlierNode = true
 			lastErr = fmt.Sprintf("%s: %v", nodeURL, readErr)
 			continue
 		}
 
 		var body map[string]any
 		if err := json.Unmarshal(bodyBytes, &body); err != nil {
-			handedToEarlierNode = true
 			lastErr = fmt.Sprintf("%s: invalid response: %v", nodeURL, err)
 			continue
 		}
 
-		receipt, failMsg := interpretBroadcastResponse(body, txID, handedToEarlierNode)
+		receipt, failMsg := interpretBroadcastResponse(body, txID)
 		if receipt != nil {
 			if n > 1 {
 				nextNode := c.Nodes[(start+i+1)%n]
@@ -226,8 +217,16 @@ func (c *Client) BroadcastTransactionSynchronous(tx *transaction.Transaction) (*
 			return receipt, nil
 		}
 
-		handedToEarlierNode = true
+		duplicate = duplicate || isDuplicate(body)
 		lastErr = fmt.Sprintf("%s: %s", nodeURL, failMsg)
+	}
+
+	if duplicate {
+		location, err := c.LocateTransaction(txID)
+		if err == nil {
+			return &BroadcastReceipt{TxID: txID, BlockNum: &location.BlockNum, TrxNum: &location.TrxNum}, nil
+		}
+		lastErr = fmt.Sprintf("%s; a node reported a duplicate, but looking up %s failed: %v", lastErr, txID, err)
 	}
 
 	return nil, &BroadcastError{Kind: ErrBroadcastOutcomeUnknown, Detail: lastErr}

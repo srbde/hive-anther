@@ -28,6 +28,57 @@ func TestPackOneActionIsAnObject(t *testing.T) {
 	}
 }
 
+func TestBurnTokens(t *testing.T) {
+	a, err := BurnTokens("ABC", "1.0", "spent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := packer(t).Pack("game", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"contractName":"tokens","contractAction":"transfer","contractPayload":{"memo":"spent","quantity":"1.0","symbol":"ABC","to":"null"}}`
+	if got := ops[0].CustomJSON.JSON; got != want {
+		t.Errorf("got %s", got)
+	}
+	for _, q := range []string{"", "0", "0x1", "1e0", "-1"} {
+		if _, err := BurnTokens("ABC", q, ""); err == nil {
+			t.Errorf("%q accepted", q)
+		}
+	}
+}
+
+func TestNFTsAreNotIssuedToNull(t *testing.T) {
+	for _, to := range []string{"null", "NULL", " Null ", "\ufeffnull", "null\ufeff"} {
+		instances := make([]NFTInstance, MaxIssue+1)
+		for i := range instances {
+			instances[i] = NFTInstance{Symbol: "CARD", To: "alice", FeeSymbol: "BEE"}
+		}
+		instances[MaxIssue].To = to
+		if _, err := IssueNFTs(instances[MaxIssue:], nil); err == nil {
+			t.Errorf("IssueNFTs to %q", to)
+		}
+		// Nothing is built, even when an earlier chunk was fine.
+		if actions, err := MintNFTs(instances, nil); err == nil || actions != nil {
+			t.Errorf("MintNFTs to %q: %v", to, actions)
+		}
+	}
+}
+
+func TestLockTokenQuantitiesAreChecked(t *testing.T) {
+	card := func(q string) []NFTInstance {
+		return []NFTInstance{{Symbol: "CARD", To: "alice", FeeSymbol: "BEE", LockTokens: map[string]string{"ABC": q}}}
+	}
+	if _, err := IssueNFTs(card("1.0"), nil); err != nil {
+		t.Error(err)
+	}
+	for _, q := range []string{"", "0", "0x10", "1e1", " 1"} {
+		if _, err := MintNFTs(card(q), nil); err == nil {
+			t.Errorf("%q accepted", q)
+		}
+	}
+}
+
 func TestPackSplitsAtTheByteLimit(t *testing.T) {
 	actions := make([]Action, 300)
 	for i := range actions {
