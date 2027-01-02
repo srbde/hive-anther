@@ -34,7 +34,7 @@ func main() {
 		log.Fatalf("Error looking up key references: %v", err)
 	}
 
-	accountName := "thecrazygm" // fallback
+	accountName := "agent.smith01" // fallback
 	if len(refs) > 0 {
 		accountName = refs[0]
 		fmt.Printf("✓ Public key is registered to account: @%s\n\n", accountName)

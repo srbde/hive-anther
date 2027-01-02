@@ -1,245 +1,45 @@
-# HIVE Wire Format: STEEM/SBD Legacy Support
+# Wire format
 
-## Critical Issue Resolved ✓
+Hive signs a binary encoding of the transaction. Anther builds it locally in `transaction` and `types`.
 
-**Problem**: Signature validation was failing because HIVE transactions must use legacy STEEM/SBD symbols in the wire format for signing, even though users interact with HIVE/HBD.
+## Transaction
 
-**Solution**: Implemented automatic conversion from HIVE/HBD to STEEM/SBD during binary serialization for transaction signing.
+| Field              | Encoding                                  |
+| ------------------ | ----------------------------------------- |
+| `ref_block_num`    | uint16, little-endian                     |
+| `ref_block_prefix` | uint32, little-endian                     |
+| `expiration`       | uint32 Unix seconds, little-endian        |
+| operations         | varint count, then each operation         |
+| extensions         | `0x00`                                    |
 
-## Background: The HIVE Fork
+An operation is its varint id followed by its fields. A string is a varint length followed by its bytes.
 
-HIVE was forked from Steem in March 2020. The blockchain's transaction format still uses the legacy symbol names (STEEM, SBD) for wire protocol compatibility. However, modern interfaces present these as HIVE and HBD.
+## Amounts
 
-This is a long-standing compatibility issue with HIVE transactions.
+Hive kept Steem's asset names on the wire, so `HIVE` is written as `STEEM` and `HBD` as `SBD`. Write `HIVE` and `HBD` in your code; the conversion is automatic. `VESTS` is unchanged.
 
-## How It Works
+| Asset | Wire name | Decimals |
+| ----- | --------- | -------- |
+| HIVE  | STEEM     | 3        |
+| HBD   | SBD       | 3        |
+| VESTS | VESTS     | 6        |
 
-### User Perspective (What You See)
-
-```go
-transfer := &transaction.Transfer{
-    From:   "thecrazygm",
-    To:     "ecoinstant",
-    Amount: "0.001 HIVE",  // User-friendly HIVE
-    Memo:   "Hello from golang!",
-}
-```
-
-### Wire Format (What Gets Signed)
-
-When the transaction is serialized for signing:
-
-- `HIVE` → `STEEM` (in the wire format)
-- `HBD` → `SBD` (in the wire format)
-
-The conversion is automatic and transparent.
-
-## Technical Implementation
-
-### Wire Symbol Aliases
-
-```go
-var WireSymbolAliases = map[string]string{
-    "HIVE": "STEEM",
-    "HBD":  "SBD",
-}
-```
-
-### Binary Serialization
-
-The `Amount.Bytes()` method handles the conversion:
+An amount is 16 bytes. `0.001 HIVE` is:
 
 ```text
-User Input: 0.001 HIVE
-    ↓ Parse amount
-    ↓ Get wire symbol (HIVE → STEEM)
-    ↓ Serialize to binary
-
-Wire Format:
-┌─────────────────────┐
-│ Amount (int64LE)    │ 0x0100000000000000 (1 satoshi)
-├─────────────────────┤
-│ Precision (uint8)   │ 0x03 (3 decimal places)
-├─────────────────────┤
-│ Symbol (7 bytes)    │ 0x535445454d0000 ("STEEM\0\0")
-└─────────────────────┘
+01 00 00 00 00 00 00 00   amount in base units, int64 little-endian
+03                        decimals
+53 54 45 45 4d 00 00      "STEEM", padded to 7 bytes
 ```
 
-### Hex Breakdown
+## Transfer
 
-- Amount bytes: `01 00 00 00 00 00 00 00` = 1 (0.001 HIVE in satoshis)
-- Precision: `03` = 3 decimal places
-- Symbol: `53 54 45 45 4d 00 00` = "STEEM" (ASCII padded to 7 bytes)
-
-## Asset Metadata
-
-Supported assets and their properties:
+Operation id 2, then `from`, `to`, the amount and the memo. From `agent.smith01` to `agent.smith02`, `0.001 HIVE`, empty memo:
 
 ```text
-HIVE   → STEEM   (precision: 3)   user sees HIVE
-HBD    → SBD     (precision: 3)   user sees HBD
-VESTS  → VESTS   (precision: 6)   no conversion needed
+02
+0d 61 67 65 6e 74 2e 73 6d 69 74 68 30 31   "agent.smith01"
+0d 61 67 65 6e 74 2e 73 6d 69 74 68 30 32   "agent.smith02"
+01 00 00 00 00 00 00 00 03 53 54 45 45 4d 00 00
+00                                          memo
 ```
-
-## Example: Transaction Signing Flow
-
-### Step 1: Create Transfer
-
-```go
-transfer := &transaction.Transfer{
-    From:   "sender",
-    To:     "receiver",
-    Amount: "0.001 HIVE",
-    Memo:   "Payment",
-}
-```
-
-### Step 2: Add to Transaction
-
-```go
-tx := transaction.NewTransaction(api)
-tx.AppendOp(transfer)
-```
-
-### Step 3: Serialize for Signing
-
-When `tx.Sign()` is called:
-
-1. Transaction is converted to binary
-2. `transfer.Bytes()` is called
-3. Amount is parsed: 0.001 HIVE
-4. Wire symbol conversion: HIVE → STEEM
-5. Binary is created with "STEEM" in wire format
-6. Signature is generated over the bytes
-
-### Step 4: Broadcast
-
-```go
-result, err := tx.Broadcast()
-```
-
-The complete transaction with signature is sent to the network.
-
-## Why This Matters
-
-Without this conversion:
-
-- Signatures wouldn't match blockchain expectations
-- Transaction signing would fail silently
-- Transfers would be rejected by the network
-
-With this conversion:
-
-- Signatures are valid according to HIVE blockchain rules
-- Transactions are accepted by the network
-- Everything works seamlessly for the user
-
-## User Experience
-
-Users should **never** need to know about STEEM/SBD:
-
-```go
-// ✓ CORRECT - User-friendly
-amount := "0.001 HIVE"
-amount := "1.500 HBD"
-
-// ✗ NOT NEEDED - Happens automatically
-amount := "0.001 STEEM"  // Wrong! Use HIVE instead
-amount := "1.500 SBD"    // Wrong! Use HBD instead
-```
-
-The library handles the conversion transparently during signing.
-
-## Implementation Details
-
-### Types Package
-
-The `Amount` type in `types/types.go`:
-
-- Parses user-friendly amounts ("0.001 HIVE")
-- Converts to binary with wire symbols
-- Handles precision (decimal places)
-- Pads symbols to 7 bytes in wire format
-
-### Transaction Package
-
-The `Transfer` type in `transaction/transaction.go`:
-
-- Uses `Amount.Bytes()` for serialization
-- Calls wire format conversion automatically
-- No special handling needed by user
-
-## Code Example: Complete Flow
-
-```go
-package main
-
-import (
-    "github.com/srbde/hive-anther/client"
-    "github.com/srbde/hive-anther/transaction"
-    "github.com/srbde/hive-anther/types"
-    "github.com/srbde/hive-anther/wallet"
-)
-
-func main() {
-    api := client.NewClient([]string{"https://api.hive.blog"}, 30)
-
-    // Create transfer - user sees HIVE
-    tx := transaction.NewTransaction(api)
-    tx.AppendOp(&transaction.Transfer{
-        From:   "sender",
-        To:     "receiver",
-        Amount: "0.001 HIVE",  // User input
-        Memo:   "Payment",
-    })
-
-    // Sign - automatic HIVE→STEEM conversion happens here
-    w := wallet.NewWallet()
-    w.AddKey("sender", "active", "5KxxxWIF")
-    w.Sign(tx, "sender", "active")  // Wire format uses STEEM internally
-
-    // Broadcast
-    result, _ := tx.Broadcast()
-}
-```
-
-## Testing
-
-To verify the wire format conversion:
-
-```bash
-# Build the test
-go build examples/
-
-# Run a transfer with valid WIF
-export ACTIVE_WIF="5Kxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-./examples/transfer
-```
-
-If the signatures match blockchain expectations, the transaction will be accepted.
-
-## Compatibility
-
-This implementation matches:
-
-- ✓ Python anther library behavior
-- ✓ Hive blockchain wire protocol
-- ✓ Legacy STEEM transaction format
-- ✓ Modern HIVE/HBD user interface
-
-## References
-
-- [HIVE Fork History](https://hive.io/)
-- [Blockchain Transaction Format](https://hiveblocks.com/)
-- [Wire Protocol Documentation](https://developers.hive.io/)
-
-## Summary
-
-The HIVE blockchain requires STEEM/SBD in the wire format for historical compatibility. This library:
-
-1. **Accepts** user input as HIVE/HBD (modern names)
-2. **Converts** to STEEM/SBD during binary serialization
-3. **Signs** with the legacy wire format
-4. **Broadcasts** valid transactions to the network
-
-Users never see or need to input STEEM/SBD - it's handled automatically! ✓

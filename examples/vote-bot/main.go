@@ -20,10 +20,10 @@ func main() {
 	voteWeightStr := os.Getenv("VOTE_WEIGHT")
 
 	if botUser == "" {
-		botUser = "your-bot-name"
+		botUser = "agent.smith02"
 	}
 	if followUser == "" {
-		followUser = "thecrazygm"
+		followUser = "agent.smith01"
 	}
 
 	voteWeight := int16(10000) // Default 100%
@@ -39,8 +39,8 @@ func main() {
 		fmt.Printf("Default config: Bot %q following %q with weight %.2f%%\n\n", botUser, followUser, float64(voteWeight)/100.0)
 		fmt.Println("To run, set env variables:")
 		fmt.Println("  export POSTING_KEY=\"5Jxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"")
-		fmt.Println("  export BOT_USER=\"mybotaccount\"")
-		fmt.Println("  export FOLLOW_USER=\"thecrazygm\"")
+		fmt.Println("  export BOT_USER=\"agent.smith02\"")
+		fmt.Println("  export FOLLOW_USER=\"agent.smith01\"")
 		fmt.Println("  go run examples/vote-bot/main.go")
 		return
 	}

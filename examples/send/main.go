@@ -16,8 +16,8 @@ func main() {
 
 	// Add operations
 	tx.AppendOp(&transaction.Transfer{
-		From:   "thecrazygm",
-		To:     "ecoinstant",
+		From:   "agent.smith01",
+		To:     "agent.smith02",
 		Amount: "0.001 HIVE",
 		Memo:   "Sent with Anther 🌿",
 	})

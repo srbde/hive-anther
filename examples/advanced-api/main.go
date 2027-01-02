@@ -38,7 +38,7 @@ func main() {
 
 	// 2. Account History Pagination
 	fmt.Println("📖 [2] Fetching Account History Pagination...")
-	accountName := "thecrazygm"
+	accountName := "agent.smith01"
 	// Fetch the last 5 operations
 	history, err := api.GetAccountHistory(accountName, -1, 5)
 	if err != nil {

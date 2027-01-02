@@ -90,7 +90,7 @@ func main() {
 	// Phase 3: Public Account Info (HAF + Condenser)
 	// ==========================================
 	fmt.Println("👤 [PHASE 3] Querying Public Account Stats (No Keys Required)...")
-	acc := account.NewAccount("thecrazygm", api)
+	acc := account.NewAccount("agent.smith01", api)
 	if err := acc.Refresh(); err != nil {
 		log.Printf("Warning: Failed to refresh account statistics: %v\n", err)
 	} else {
@@ -185,9 +185,9 @@ func main() {
 	// Append a CustomJSON operation to show serialization
 	customJSONOp := &transaction.CustomJSON{
 		ID:                   "follow",
-		JSON:                 `["follow",{"follower":"thecrazygm","following":"srbde","what":["blog"]}]`,
+		JSON:                 `["follow",{"follower":"agent.smith01","following":"agent.smith02","what":["blog"]}]`,
 		RequiredAuths:        []string{},
-		RequiredPostingAuths: []string{"thecrazygm"},
+		RequiredPostingAuths: []string{"agent.smith01"},
 	}
 	tx.AppendOp(customJSONOp)
 

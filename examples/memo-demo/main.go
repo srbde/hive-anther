@@ -13,7 +13,7 @@ func main() {
 	recipientPubKey := "STM8m5UgaFAAYQRuaNejYdS8FVLVp9Ss3K1qAVk5de6F8s3HnVbvA"
 
 	// Plaintext message starting with "#" to trigger encryption
-	plaintext := "#Hello Nectar and Pollen! This is a secret message sent from Anther Go! 🌿🔒"
+	plaintext := "#Hello from Anther Go! This is a secret message. 🌿🔒"
 
 	fmt.Println("=== Anther Go Library - ECIES Memo Encryption Demo ===")
 	fmt.Println()
